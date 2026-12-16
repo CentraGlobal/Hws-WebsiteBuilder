@@ -148,7 +148,7 @@ test('AI Builder : sélectionner un modèle au premier envoi, puis en changer sa
   const project=await createTestProject(page.request,'Site conservé','blank');
   const before=await (await page.request.get(`${project.api}/workspace`)).json();
   const models=Array.from({length:32},(_,i)=>({id:`demo/test-${i}`,label:`IA de recette ${i}`,provider:i%2?'A':'B'}));
-  const capabilities={runtime:'Test catalogue',canStart:true,canCreate:true,tools:[],models};
+  const capabilities={runtime:'Test catalogue',canStart:true,canCreate:true,tools:[],models,agents:['build','plan','hws-web-architect']};
   const sent:unknown[]=[];
   let chosen='';
   await page.route('**/api/automation',route=>route.fulfill({json:{mode:'automation',capabilities}}));
@@ -164,6 +164,9 @@ test('AI Builder : sélectionner un modèle au premier envoi, puis en changer sa
   await page.goto(project.editor);
   await page.getByRole('button',{name:'Refuser l’optionnel'}).click();
   for (const i of [28,17]) {
+    const profile=page.getByRole('combobox',{name:'Agent',exact:true});
+    await chooseOption(page,profile,i===28?'Plan':'HWS Web Architect');
+    if(i===28)await expect(page.getByText(/Lecture seule · aucune écriture/)).toBeVisible();
     const button=page.getByRole('button',{name:'Modèle IA',exact:true});
     await button.click();
     const picker=page.getByRole('dialog',{name:'Catalogue des modèles IA'});
@@ -177,6 +180,23 @@ test('AI Builder : sélectionner un modèle au premier envoi, puis en changer sa
     await expect(page.getByLabel('Votre consigne')).toHaveValue('');
     await expect(page.getByText('Session disponible',{exact:true})).toBeVisible();
   }
-  expect(sent).toEqual([28,17].map(i=>({requestId:expect.any(String),model:models[i].id,prompt})));
+  expect(sent).toEqual([28,17].map(i=>({requestId:expect.any(String),model:models[i].id,prompt,agent:i===28?'plan':'hws-web-architect'})));
   expect(await (await page.request.get(`${project.api}/workspace`)).json()).toEqual(before);
+});
+
+test('le profil de création est distinct du modèle et ne livre aucun guide dans le navigateur',async({page})=>{
+  const data={mode:'automation',capabilities:{runtime:'Recette',canCreate:true,agents:['build','plan','hws-web-architect'],models:[{id:'fixture/native-stack',label:'Modèle de recette',provider:'Test'}],tools:[]}};
+  await page.route('**/api/automation',route=>route.fulfill({json:data}));
+  await page.setViewportSize({width:390,height:844});
+  await page.goto('/');await page.getByRole('button',{name:'Refuser l’optionnel'}).click();
+  await page.getByRole('button',{name:'Créer un site',exact:true}).click();
+  const form=page.getByRole('dialog',{name:'Créer un site'});
+  await form.getByLabel('Nom du site').fill('Site de recette');
+  await chooseOption(page,form.getByRole('combobox',{name:'Agent',exact:true}),'HWS Web Architect');
+  await chooseOption(page,form.getByRole('combobox',{name:'Modèle IA',exact:true}),'Modèle de recette');
+  await form.getByLabel('Prompt complet').fill('Projet de recette indépendant');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  const post=page.waitForRequest(r=>r.method()==='POST' && new URL(r.url()).pathname==='/api/projects');
+  await form.getByRole('button',{name:'Démarrer l’agent'}).click();
+  expect((await post).postDataJSON()).toEqual({name:'Site de recette',model:'fixture/native-stack',agent:'hws-web-architect',prompt:'Projet de recette indépendant',kind:'automation',requestId:expect.any(String)});
 });

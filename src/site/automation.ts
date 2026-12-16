@@ -3,13 +3,16 @@ import { z } from 'zod';
 const text = (max: number) => z.string().min(1).max(max);
 export const automationModelId = z.string().min(3).max(220).regex(/^[a-zA-Z0-9_.@:-]+\/[a-zA-Z0-9_./@:+-]+$/);
 const prompt = z.string().max(24_000).refine(value => !!value.trim(), 'Écrivez une consigne pour l’agent.');
-export const automationPrompt = z.strictObject({ requestId: z.uuid(), model: automationModelId, prompt });
+export const agentIds=['build','plan','hws-web-architect'] as const;
+export type AgentId=typeof agentIds[number];
+export const automationPrompt = z.strictObject({ requestId: z.uuid(), model: automationModelId, prompt, agent:z.enum(agentIds).optional() });
 export const automationProject = automationPrompt.extend({ kind: z.literal('automation'), name: z.string().trim().min(1).max(48) });
 export type AutomationProjectInput = z.infer<typeof automationProject>;
 export type AutomationPrompt = z.infer<typeof automationPrompt>;
 
 export const runtimeCapabilities = z.object({
   runtime: text(70), version: text(50).optional(), canCreate: z.boolean(),
+  agents:z.array(z.enum(agentIds)).max(3).optional(),
   canStart: z.boolean().optional(), maxSteps: z.number().int().positive().optional(),
   installed:z.record(z.string().max(90),text(64)).optional(),
   models: z.array(z.object({ id: automationModelId, label: text(140), provider: text(60) })).max(500),
@@ -46,6 +49,7 @@ export const publicationDecision=z.strictObject({action:z.enum(['publish','rollb
 export type PublicationDecision=z.infer<typeof publicationDecision>;
 export type HostingStatus={canPublish:boolean;generation:number;url?:string;current?:string;history:ArtifactVersion[]};
 export const automationSnapshot = z.object({
+  agent:z.enum(agentIds).optional(),
   revision:z.number().int().nonnegative().optional(), selected:z.uuid().optional(),versions:z.array(artifactVersion).max(6).optional(),
   build:z.object({phase:z.enum(['building','checking','ready','failed']),detail:text(240),revision:z.number()}).optional(),
   inspection:z.object({rid:z.uuid().optional(),width:z.number(),path:text(320),errors:z.number(),actions:z.number(),overflow:z.boolean()}).optional(),

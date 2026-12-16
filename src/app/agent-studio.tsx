@@ -5,6 +5,8 @@ import type { Catalog } from '../site/assistant';
 import { ApiError, automationApi, projectApi, projectsApi } from './api';
 import { HistoricalConversations } from './historical-conversations';
 import {AgentReleases} from './agent-releases';
+import {AgentPicker} from './agent-picker';
+import type {AgentId} from '../site/automation';
 import {Dialog} from './components';
 import { AppearanceControl } from './appearance';
 import { ModelPicker } from './model-picker';
@@ -39,6 +41,7 @@ export default function AgentStudio({ projectId, name, historical = false, previ
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [model, setModel] = useState('');
+  const [agentChoice,chooseAgent]=useState<AgentId>();
   const draftKey = `hws-runtime-draft:${projectId}`;
   const [prompt, setPrompt] = useState(() => {
     try { return localStorage.getItem(draftKey)?.slice(0, 24_000) ?? ''; } catch { return ''; }
@@ -87,8 +90,10 @@ export default function AgentStudio({ projectId, name, historical = false, previ
   }, [api, connected, refresh, visible]);
 
   const chosen = model || snapshot?.model || '';
+  const agent=agentChoice??snapshot?.agent??'build';
+  const agentReady=capabilities?.agents?.includes(agent)??agent==='build';
   const catalog: Catalog | undefined = capabilities ? { state: 'ready', models: capabilities.models.map(item => ({ ...item, modelRef: item.id, available: true, description: capabilities.runtime })) } : undefined;
-  const canSend = (connected || starting) && !active && !busy && !locked && !catalogError && !!prompt.trim() && !!catalog?.models.some(m => m.id === chosen);
+  const canSend = agentReady && (connected || starting) && !active && !busy && !locked && !catalogError && !!prompt.trim() && !!catalog?.models.some(m => m.id === chosen);
   function editPrompt(value: string) {
     setPrompt(value);
     try { if (value) localStorage.setItem(draftKey, value); else localStorage.removeItem(draftKey); } catch { /* optional local draft */ }
@@ -103,11 +108,12 @@ export default function AgentStudio({ projectId, name, historical = false, previ
   function send(event: FormEvent) {
     event.preventDefault();
     if (!canSend) return;
-    const key = JSON.stringify({model:chosen,prompt});
+    const input={model:chosen,prompt,...(capabilities?.agents?{agent}:{})};
+    const key = JSON.stringify(input);
     if (requestKey.current?.key !== key) requestKey.current = {id:crypto.randomUUID(),key};
     const requestId = requestKey.current.id;
     void execute(async () => {
-      await (starting ? api.start : api.send)({ requestId, model: chosen, prompt });
+      await (starting ? api.start : api.send)({ requestId, ...input });
       setStarting(false);setSubmitted(true);
       editPrompt(''); requestKey.current = undefined;
     });
@@ -115,6 +121,9 @@ export default function AgentStudio({ projectId, name, historical = false, previ
 
   const refreshConnection = () => { setStarting(false);setRefresh(value => value + 1); };
   const composer = <form className="agent-workbench-compose" aria-label="Envoyer une consigne à l’agent" onSubmit={send}>
+    <AgentPicker available={capabilities?.agents} value={agent} change={chooseAgent} disabled={busy||locked||active||!!syncError}/>
+    {!agentReady && capabilities && <p role="alert">Agent indisponible. Choisissez un autre profil.</p>}
+    {agent==='plan'&&<p className="small muted">Lecture seule · aucune écriture ni compilation.</p>}
     <label className="form-label">Votre consigne<textarea rows={3} maxLength={24000} value={prompt} disabled={busy || locked} onChange={event => editPrompt(event.target.value)} placeholder="Décris la tâche à confier à l’agent, liens compris." onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key==='Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }}/></label>
     <div>{connected || starting ? <ModelPicker catalog={catalog} value={chosen} onChange={setModel} disabled={busy || locked || active || !!catalogError} placeholder="Choisir le modèle IA"/>
       : <span className="small muted">Aucun modèle de ce projet n’est connecté.</span>}
@@ -141,7 +150,7 @@ export default function AgentStudio({ projectId, name, historical = false, previ
           <span className="muted">{capabilities?.runtime ?? 'Service d’agents'} {capabilities?.version ?? ''}</span>{active && !syncError && <button type="button" className="button secondary" disabled={busy || locked} onClick={() => void execute(() => api.abort())}><Square size={15}/> Arrêter</button>}</div>
         {snapshot.error && <p className="inline-error" role="alert">{snapshot.error}</p>}
         {snapshot.build&&<div className="build-tracker" role="status" data-phase={snapshot.build.phase}><strong>R{snapshot.build.revision}</strong>{snapshot.build.detail}</div>}
-        {snapshot.build?.phase==='failed' && snapshot.revision===snapshot.build.revision && snapshot.steps.some(step=>step.type==='tool' && step.tool==='build_project' && step.state==='error') && capabilities?.tools.some(t=>t.id==='build_project'&&t.state!=='unavailable') &&
+        {agent!=='plan' && snapshot.agent!=='plan' && snapshot.build?.phase==='failed' && snapshot.revision===snapshot.build.revision && snapshot.steps.some(step=>step.type==='tool' && step.tool==='build_project' && step.state==='error') && capabilities?.tools.some(t=>t.id==='build_project'&&t.state!=='unavailable') &&
           <button className="button secondary" type="button" disabled={!!syncError||busy||locked||active} onClick={()=>void execute(async()=>{
             const file=await api.file('package.json');const script=JSON.parse(file.text)?.scripts?.build;
             if(typeof script!=='string'||!script.trim()||script.length>220)throw new Error('Script de compilation indisponible.');

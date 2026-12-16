@@ -14,6 +14,7 @@
     "dev:builder": "npm run build && node --experimental-strip-types runner/trial.mjs",
     "check:builder": "node --experimental-strip-types runner/trial.mjs --check",
     "test:builder": "node --experimental-strip-types --test runner/local-agent.test.mjs",
+    "agent:import": "node scripts/import-architect.mjs",
     "sandbox:prepare": "docker build --pull=false -t hws-agent-kit:v1 runner/sandbox",
     "test:isolated": "node --experimental-strip-types --test runner/isolated.test.mjs",
     "test:delivery": "npm run build && node --experimental-strip-types --test runner/delivery.test.mjs",

@@ -14,7 +14,8 @@ import { ModelPicker } from './model-picker';
 import { SiteCard } from './project-cards';
 import { Brand, StudioFooter } from './studio-identity';
 import { emptyWeb, webForSend, WebSourceFields, type WebDraft } from './web-source-fields';
-import type { AutomationAvailability } from '../site/automation';
+import type { AgentId,AutomationAvailability } from '../site/automation';
+import {AgentPicker} from './agent-picker';
 
 const sortChoices = [{ value: 'recent', label: 'Récents' }, { value: 'name', label: 'Nom A–Z' }];
 type View = 'projects' | 'published' | 'archived' | 'offer';
@@ -30,6 +31,8 @@ export default function Dashboard() {
   const [dialog, setDialog] = useState<'create' | 'help' | ProjectCard | null>(null);
   const [catalog, setCatalog] = useState<Catalog>();
   const [automation, setAutomation] = useState<AutomationAvailability>();
+  const [agent,setAgent]=useState<AgentId>('build');
+  const availableAgents=automation?.mode==='automation'?automation.capabilities?.agents:undefined;
   const [model, setModel] = useState('');
   const [prompt, setPrompt] = useState('');
   const [webDraft, setWebDraft] = useState<WebDraft>(emptyWeb);
@@ -67,7 +70,7 @@ export default function Dashboard() {
     setView(next); setSearch(''); setNote('');
   };
   function loadModels() {
-    setCatalog(undefined); setAutomation(undefined); setModelError(''); setModel('');
+    setCatalog(undefined); setAutomation(undefined); setModelError(''); setModel('');setAgent('build');
     void projectsApi.automation().then(async data => {
       setAutomation(data);
       if (data.mode === 'legacy-fixture') { setCatalog(await projectsApi.models()); return; }
@@ -92,12 +95,12 @@ export default function Dashboard() {
     const selection = catalog?.models.find(item => item.id === model && item.available && item.build !== false);
     if (!selection || prompt.trim().length < minimum) { setActionError('Choisissez un modèle actif et écrivez une consigne.'); return; }
     if (webIssue) { setActionError(webIssue); return; }
-    const input = JSON.stringify({ name, model, prompt, web, legacy });
+    const input = JSON.stringify({ name, model, prompt, web, legacy,agent });
     if (requestKey.current?.input !== input) requestKey.current = { id: crypto.randomUUID(), input };
     const requestId = requestKey.current.id;
     void execute(async () => {
       const { id } = await projectsApi.create(legacy ? { name, model, prompt: prompt.trim(), requestId, web }
-        : { kind: 'automation', name, model, prompt, requestId });
+        : { kind: 'automation', name, model, prompt, requestId,...(availableAgents?{agent}:{}) });
       location.assign(`/editor/${id}`);
     });
   }
@@ -161,6 +164,8 @@ export default function Dashboard() {
     {dialog === 'create' && <Dialog title="Créer un site" close={close} variant="creation-dialog">
       <form className="dialog-form generation-form" onSubmit={create}>
         <label className="form-label">Nom du site<input name="name" data-dialog-focus required maxLength={48} disabled={busy} placeholder="Ex. : Mon entreprise"/></label>
+        <AgentPicker caption="Agent" available={availableAgents} value={agent} change={setAgent} disabled={busy}/>
+        {agent==='plan'&&<p className="small muted">Plan ouvre le projet en lecture seule. Passez à Build ou HWS Web Architect pour créer les fichiers.</p>}
         <ModelPicker caption="Modèle IA" catalog={catalog} value={model} onChange={setModel} disabled={busy} build
           placeholder={hasBuildModel ? 'Choisir un modèle IA' : modelError ? 'Catalogue indisponible' : catalog ? 'Aucun modèle actif' : 'Chargement des modèles…'}/>
         {!catalog && !modelError && <p role="status" className="generation-model-note">Chargement des modèles IA…</p>}

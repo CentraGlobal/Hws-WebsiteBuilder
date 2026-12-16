@@ -1,5 +1,7 @@
 # Règle métier HWS Studio
 
+Le périmètre est strictement ce dépôt. Une URL fournie dans un brief est une référence de projet client, **jamais** une autorisation de lire, modifier, importer ou déployer un autre dépôt du poste. Ne lier aucun dépôt client au SaaS. Utiliser des données fictives autonomes pour la recette.
+
 **Un parcours de création à la Hostinger dans un espace d’agents à la CCode.**
 
 - Le Studio gère les projets, l’accès, le choix des capacités déclarées, la consigne, la navigation, le suivi, les autorisations et l’ouverture de l’aperçu. Il ne décide pas du framework, des routes, des fichiers, du design ou du SEO d’un site client.

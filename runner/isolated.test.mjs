@@ -1,8 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {isolatedKit,validateAssets,journey} from './isolated.mjs';
+import {browsePublicPage} from './public-page.mjs';
 const kit=await isolatedKit();
 const signal=()=>AbortSignal.timeout(130000);
+test('site de recette indépendant : hydratation, ouverture du menu au toucher, styles et découverte des liens',async()=>{
+  const requests=[];
+  const read=async url=>{
+    requests.push(url);
+    const sheet=url.endsWith('.css'),script=url.endsWith('.js');
+    const text=sheet?'h1{font-size:38px;color:#312369}':script?`document.body.innerHTML='<h1>Éditions du vent</h1><p>Un catalogue de livres illustrés à découvrir dans notre librairie de démonstration.</p><button id="open">Explorer</button>';document.querySelector('button').onclick=()=>document.body.insertAdjacentHTML('beforeend','<nav><a href="/catalogue">Catalogue</a></nav>')`:
+      '<!doctype html><html lang="fr"><head><title>Recette</title><link rel="stylesheet" href="/test.css"><script defer src="/test.js"></script><script src="https://other.example.org/blocked.js"></script></head><body></body></html>';
+    return {type:sheet?'text/css':script?'text/javascript':'text/html',data:Buffer.from(text).toString('base64')};
+  };
+  const r=JSON.parse(await browsePublicPage('https://example.org/',{width:390,actions:[{action:'click',selector:'#open'}]},signal(),kit,read));
+  assert.ok(r.rendered);assert.equal(r.actions,1);assert.equal(r.headings[0],'Éditions du vent');
+  assert.equal(r.links[0].url,'https://example.org/catalogue');assert.equal(r.styles.find(el=>el.tag==='H1').size,'38px');
+  assert.ok(requests.every(url=>new URL(url).origin==='https://example.org'));
+});
 const react={react:kit.installed.react,'react-dom':kit.installed['react-dom']};
 const fixture=(build,deps)=>['package.json',JSON.stringify({private:true,scripts:{build,prebuild:'exit 31',postinstall:'exit 32'},dependencies:deps})];
 const component=`'use client'; import React from 'react'; export default function App(){const [n,set]=React.useState(0);return <main><h1>Exécution</h1><button id="test" onClick={()=>set(n+1)}>Compteur {n}</button>{n>0&&<p id="ok">Réponse interactive</p>}</main>}`;

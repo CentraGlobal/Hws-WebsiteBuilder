@@ -4,6 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {satisfies} from 'semver';
 import {assetPath} from './assets.mjs';
 import {browse} from './browser.mjs';
+import {research} from './research.mjs';
 
 // Only this trusted program is invoked by Docker. No host files or service credentials are mounted.
 const packages=JSON.parse(await readFile('/kit/package.json','utf8')).dependencies;
@@ -79,6 +80,6 @@ async function render({route}) {
 try {
   let text='';process.stdin.setEncoding('utf8');for await (const part of process.stdin) text+=part;
   const input=JSON.parse(text);
-  const result=input.task==='render'?await render(input):input.task==='browser'?await browse(input):input.task==='catalog'?{installed}:await compile(input);
+  const result=input.task==='research'?await research(input):input.task==='render'?await render(input):input.task==='browser'?await browse(input):input.task==='catalog'?{installed}:await compile(input);
   process.stdout.write(JSON.stringify(result));
 } catch(error) {process.stderr.write(String(error.message).slice(-2600));process.exitCode=1;}

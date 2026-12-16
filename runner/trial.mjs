@@ -5,8 +5,9 @@ import { mkdir } from 'node:fs/promises';
 import { unstable_dev } from 'wrangler';
 import { localAgent } from './local-agent.mjs';
 import { workspacePath } from '../src/site/automation.ts';
-import { inspectPublicPage } from './public-page.mjs';
+import { inspectPublicPage, browsePublicPage } from './public-page.mjs';
 import { isolatedKit } from './isolated.mjs';
+import { loadKnowledge } from './profiles.mjs';
 
 const test = process.argv.includes('--check');
 const agentKey = randomBytes(36).toString('hex');
@@ -39,7 +40,9 @@ try {
   await mkdir(persistence,{recursive:true});
   const kit=await isolatedKit().catch(()=>undefined);
   console.log(kit?'Conteneurs de compilation et de navigation disponibles.':'Docker ou image indisponible : compilation et navigateur interactif désactivés.');
-  agent=localAgent({token:agentKey,database:test?':memory:':`${persistence}/agent.sqlite`,previewOrigin,inference,safePath:workspacePath,kit,
+  const guides=await loadKnowledge();
+  agent=localAgent({token:agentKey,database:test?':memory:':`${persistence}/agent.sqlite`,previewOrigin,inference,safePath:workspacePath,kit,guides,
+    browseWeb:kit?.research?(url,options,signal)=>browsePublicPage(url,options,signal,kit):undefined,
     webFetch:features.web?async(page,signal)=>JSON.stringify(await inference('read',{page},signal)):inspectPublicPage});
   agent.server.listen(0,'127.0.0.1');await once(agent.server,'listening');
   agent.previewServer.listen(previewPort,'127.0.0.1');await once(agent.previewServer,'listening');
@@ -53,7 +56,7 @@ try {
     if(!session) throw new Error('No test session');
     const response=await fetch(`${origin}/api/automation`,{headers:{cookie:session}});
     const {capabilities}=await response.json();
-    console.log({http:response.status,modelCount:capabilities?.models.length,providers:new Set(capabilities?.models.map(m=>m.provider)).size,tools:capabilities?.tools.map(t=>t.id),sol:capabilities?.models.some(m=>m.label.includes('GPT-6.1 Sol'))});
+    console.log({http:response.status,modelCount:capabilities?.models.length,agents:capabilities?.agents,tools:capabilities?.tools.map(t=>t.id)});
     if(!capabilities?.models.length) process.exitCode=1;
     await stop();
   }

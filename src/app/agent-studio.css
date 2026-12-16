@@ -25,6 +25,7 @@
 .agent-workbench-compose{margin-top:12px;border-top:1px solid var(--border,#7c6e8c55);padding-top:12px;min-width:0}
 .agent-workbench-compose>div{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-top:10px}
 .agent-workbench-compose textarea{resize:vertical;min-width:0;width:100%}
+.agent-workbench-compose .agent-profile-picker{display:flex;width:100%;margin-bottom:10px;min-height:44px}
 .agent-workbench-compose :is(button,input){min-height:44px}
 .agent-permission{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px;border:1px solid currentColor;border-radius:8px;margin-block-end:12px;overflow-wrap:anywhere}
 .agent-permission div{flex:1 1 200px;min-width:0}.agent-permission p{margin:3px 0}.agent-permission button{min-height:44px}

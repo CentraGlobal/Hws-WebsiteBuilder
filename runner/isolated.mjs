@@ -104,7 +104,7 @@ export async function isolatedKit() {
   const image=(await docker('docker',['image','inspect','--format','{{.Id}}',imageTag],{timeout:4500})).stdout.trim();
   if(!/^sha256:[a-f0-9]{64}$/.test(image)) throw Error('Image non identifiée.');
   const {installed}=await invoke(image,{task:'catalog'},AbortSignal.timeout(10000));
-  return {image,installed,
+  return {image,installed,research:({url,width,actions,resources},signal)=>invoke(image,{task:'research',url,width,actions,resources},signal),
     startNext:(files,signal)=>nextServer(image,files,signal),
     async build(files,output,signal) {
       const {assets}=await invoke(image,{task:'compile',files,output},signal);

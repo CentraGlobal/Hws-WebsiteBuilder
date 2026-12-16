@@ -1,5 +1,12 @@
 # Vérifications — HWS Studio
 
+## Profils privés et recherche de références — 16 décembre 2026
+
+- Périmètre : `hws-site-builder` uniquement. Recette indépendante sur un site fictif, sans importer les sources d’un client. Pas de publication ni d’inférence facturable pour ces changements.
+- `npm run check`, build Vite, `npm run test:e2e` (111), `npm run test:automation` (8), `npm run test:builder` (3), `npm run test:isolated` (5) et recette de diffusion avec WebKit (1) : **128 tests réussis**. Le modèle des tests est simulé ; Chromium dans Docker exécute le JavaScript de la page de recette, ouvre le menu au toucher, lit les accents, mesure le titre et découvre son lien. Il ne contacte pas de dépôt tiers.
+- Le terminal refuse une écriture proposée par un modèle en Plan. Le profil Architecte reçoit le contexte privé ; le profil Build ne le reçoit pas. Les tests couvrent la non-exposition des guides via le navigateur de fichiers, le rejet d'une copie textuelle longue et le blocage des écritures après échec de lecture. Ce filtrage ne garantit pas l'absence de paraphrase par un fournisseur.
+- Vérification du formulaire sur l'instance locale à 390 × 844 : trois profils, sélection tactile de HWS Web Architect, aucun débordement global, aucune requête d'écriture. Le corpus de l'opérateur est ignoré par Git ; le service de production reste à provisionner séparément.
+
 ## Recette du 16 décembre 2026 — Cloudflare et WebKit
 
 Une génération réelle GPT‑6.1 Sol sur un site fictif, sans données client, a produit quatre fichiers React/Vite. L’interruption a laissé expirer l’autorisation de compilation. Reprise de la même révision par l’agent, sans nouvelle inférence : HTTP 202, sortie de 235 427 octets, H1 unique et aucune largeur excédentaire à 390 et 1440 px. Avant correction, navigateur Chromium fonctionnel, WebKit bloqué par la résolution de `*.localhost`. Après correction, l’iframe restitue le H1 et une interaction tactile dans les deux moteurs. `HWS_WEBKIT_CHECK=1 npm run test:delivery` rejoue le contrôle avec un modèle simulé ; pas de coût IA en CI. Les adresses privées ne sont pas conservées dans les preuves du dépôt. Les scripts d’expérimentation client et les connecteurs tiers historiques ne sont pas distribués avec le produit.

@@ -8,6 +8,7 @@ import {chromium,webkit} from 'playwright';
 import {localAgent} from './local-agent.mjs';
 import {isolatedKit} from './isolated.mjs';
 import {workspacePath} from '../src/site/automation.ts';
+import {guideNames,knowledge} from './profiles.mjs';
 
 const model='test/isolated';
 const token=randomUUID();
@@ -38,7 +39,8 @@ function fixture(kit) {
 
 test('Studio → service → Docker → Chromium → transfert R2 → deux espaces, échec, restauration et retrait', {timeout:210000},async()=>{
   const kit=await isolatedKit();
-  const agent=localAgent({token,kit,inference:fixture(kit),safePath:workspacePath,database:':memory:',previewOrigin});
+  const guides=knowledge(Object.fromEntries(guideNames.map(name=>[name,'Guide privé de recette : '+name])));
+  const agent=localAgent({token,kit,inference:fixture(kit),safePath:workspacePath,database:':memory:',previewOrigin,guides});
   agent.server.listen(0,'127.0.0.1');await once(agent.server,'listening');
   agent.previewServer.listen(8814,'127.0.0.1');await once(agent.previewServer,'listening');
   let worker,browser;
@@ -52,10 +54,12 @@ test('Studio → service → Docker → Chromium → transfert R2 → deux espac
       const page=await ctx.newPage();page.setDefaultTimeout(15000);
       await page.request.get(origin+'/api/projects');
       await page.goto(origin);await page.getByRole('button',{name:'Refuser l’optionnel'}).click();
-      const created=await api(page,'/api/projects',{kind:'automation',name,model,prompt:name,requestId:randomUUID()});
+      const created=await api(page,'/api/projects',{kind:'automation',name,model,prompt:name,agent:'hws-web-architect',requestId:randomUUID()});
       assert.equal(created.status(),201);
       const {id}=await created.json();
       await page.goto(`${origin}/editor/${id}`);
+      await page.getByRole('combobox',{name:'Agent',exact:true}).waitFor();
+      assert.equal(await page.getByRole('combobox',{name:'Agent',exact:true}).innerText(),'HWS Web Architect');
       return {page,base:`/api/projects/${id}/automation`};
     }
     const state=async p=>(await api(p.page,p.base)).json();
