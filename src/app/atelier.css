@@ -1,0 +1,8 @@
+.atelier .lab-stage-content[data-view=preview]{
+  background-color:var(--studio-canvas);
+  background-image:radial-gradient(color-mix(in srgb,var(--studio-control) 36%,transparent) 1px,transparent 1px);
+  background-size:17px 17px;
+}
+.atelier .lab-canvas-label{gap:7px}.atelier .lab-canvas-label h1{letter-spacing:-.025em}.atelier .lab-stage{border-radius:14px}.atelier .preview{border-radius:6px;box-shadow:0 12px 32px var(--studio-shadow)}.atelier .lab-rail,.atelier .lab-inspector{border-radius:14px}.atelier .lab-publish{border-radius:8px}.atelier .lab-stage-bar .focus-canvas-button{color:var(--studio-accent);min-width:44px}.atelier .lab-stage-bar .focus-canvas-button:hover{background:var(--studio-accent-bg)}.atelier .lab-preview-controls .icon-button{flex:none}.atelier .lab-top-actions{flex-wrap:wrap}
+@media(max-width:1200px){.atelier .focus-canvas-button{display:none}}
+@media(max-width:780px){.atelier .lab-header .top-actions .studio-command{display:none}.atelier .lab-grid .lab-stage{border-radius:10px}.atelier .lab-stage-content[data-view=preview]{background-size:13px 13px}}

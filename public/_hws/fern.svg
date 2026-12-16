@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 840">
+  <defs>
+    <radialGradient id="ground" cx="36%" cy="18%" r="80%"><stop stop-color="#a7b29a"/><stop offset=".6" stop-color="#6b8068"/><stop offset="1" stop-color="#3b5846"/></radialGradient>
+    <linearGradient id="leaf" x2=".8" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#d1d8ab"/><stop offset="1" stop-color="#68876a"/></linearGradient>
+    <linearGradient id="stem"><stop stop-color="#86a182"/><stop offset="1" stop-color="#e3dfbb"/></linearGradient>
+    <pattern id="grain" width="8" height="8" patternUnits="userSpaceOnUse"><path d="M1 3h1m4 3h1M7 0h1" stroke="#f6f4d7" stroke-opacity=".14"/><path d="M3 0h1m0 7h1" stroke="#172f26" stroke-opacity=".24"/></pattern>
+    <g id="sprig"><path d="M0 0Q7-43 54-66 115-91 246-67 219-39 180-23 84 22 0 0Z" fill="url(#leaf)"/><path d="M0 0Q126-51 246-67M51-19l14-26m41 11 22-37m32 25 20-27m-74 39 45 13m9-25 41 10" fill="none" stroke="#e3e8c5" stroke-opacity=".42" stroke-width="1.3"/></g>
+    <g id="frond"><path d="M0 0C-9-120 31-288 218-522" fill="none" stroke="url(#stem)" stroke-width="5" stroke-linecap="round"/>
+      <use href="#sprig" transform="translate(0 -59) rotate(9) scale(.69)"/><use href="#sprig" transform="translate(3 -87) rotate(-20) scale(-.73 .74)"/>
+      <use href="#sprig" transform="translate(13 -138) rotate(-4) scale(.86)"/><use href="#sprig" transform="translate(22 -161) rotate(-18) scale(-.9 .87)"/>
+      <use href="#sprig" transform="translate(39 -213) rotate(-9) scale(.91)"/><use href="#sprig" transform="translate(52 -237) rotate(-20) scale(-.93 .86)"/>
+      <use href="#sprig" transform="translate(72 -281) rotate(-12) scale(.82)"/><use href="#sprig" transform="translate(84 -302) rotate(-26) scale(-.77 .73)"/>
+      <use href="#sprig" transform="translate(114 -347) rotate(-17) scale(.63)"/><use href="#sprig" transform="translate(131 -372) rotate(-32) scale(-.61 .59)"/>
+      <use href="#sprig" transform="translate(153 -414) rotate(-24) scale(.46)"/><use href="#sprig" transform="translate(166 -438) rotate(-45) scale(-.41 .4)"/>
+      <use href="#sprig" transform="translate(190 -477) rotate(-32) scale(.29)"/><use href="#sprig" transform="translate(200 -496) rotate(-79) scale(.24 .27)"/>
+    </g>
+  </defs>
+  <path fill="url(#ground)" d="M0 0h720v840H0z"/>
+  <circle cx="242" cy="269" r="184" fill="#d3d7a9" opacity=".34"/>
+  <g opacity=".22" fill="none" stroke="#dfe4ba"><circle cx="242" cy="269" r="200"/><circle cx="242" cy="269" r="213"/><path d="M63 713c126-94 398-113 586-32M40 759c166-113 435-127 639-39"/></g>
+  <g opacity=".47"><use href="#frond" transform="translate(444 860) rotate(-40) scale(1.08)"/><use href="#frond" transform="translate(430 860) rotate(18) scale(.92)"/></g>
+  <use href="#frond" transform="translate(394 849) rotate(-17) scale(1.28)"/>
+  <use href="#frond" transform="translate(394 853) rotate(-63) scale(.73)"/>
+  <use href="#frond" transform="translate(395 846) rotate(28) scale(.66)"/>
+  <rect width="720" height="840" fill="url(#grain)" opacity=".72"/>
+  <path d="M30 30h660v780H30z" fill="none" stroke="#f2eed6" stroke-opacity=".34"/>
+</svg>

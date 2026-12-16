@@ -1,0 +1,12 @@
+.web-source-fields {min-inline-size:0;margin:0;padding:6px 9px 9px;border:1px solid currentColor;border-color:color-mix(in srgb,currentColor 19%,transparent);border-radius:8px}
+.web-source-fields legend {font-size:.77rem;font-weight:600;padding-inline:4px}
+.web-source-options {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.web-source-options .button {font-size:.75rem;min-height:44px;padding-inline:8px}
+.web-source-options .button[aria-pressed=true] {outline:1px solid currentColor;outline-offset:-1px;font-weight:600}
+.web-source-options .button:focus-visible {outline:2px solid currentColor;outline-offset:2px}
+.web-source-fields p,.web-source-fields label {margin:6px 0 0}
+.web-source-fields textarea {width:100%;min-width:0;overflow-wrap:anywhere}
+.web-source-open {justify-self:start;gap:6px;min-height:44px;padding-inline:5px;font-size:.75rem}
+.web-source-history {font-size:.77rem;overflow-wrap:anywhere}
+.web-source-history summary {cursor:pointer;padding-block:5px}
+.web-source-history ul {padding-inline-start:1.25em}

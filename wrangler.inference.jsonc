@@ -1,0 +1,8 @@
+{
+  "name": "hws-local-inference",
+  "main": "runner/inference.ts",
+  "compatibility_date": "2026-05-01",
+  "compatibility_flags": ["fetch_redirect_error"],
+  "workers_dev": false,
+  "preview_urls": false
+}

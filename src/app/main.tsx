@@ -1,0 +1,42 @@
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import './studio.css';
+import './product.css';
+import './workbench.css';
+import './appearance.css';
+import { Brand } from './studio-identity';
+import { projectApi } from './api';
+import type { ProjectKind } from '../site/automation';
+
+const Dashboard = lazy(() => import('./dashboard'));
+const Studio = lazy(() => import('./studio'));
+const StandalonePreview = lazy(() => import('./standalone-preview'));
+const AgentStudio = lazy(() => import('./agent-studio'));
+const editorId = location.pathname.match(/^\/editor\/([\da-f-]{36})\/?$/)?.[1];
+const isPrivatePreview = new URLSearchParams(location.search).get('mode') === 'preview';
+
+const loading = <main className="loading"><Brand/><p role="status">Ouverture de votre espace…</p></main>;
+function EditorEntry({ id }: { id: string }) {
+  const [kind, setKind] = useState<ProjectKind>();
+  const [name,setName] = useState('');
+  const [legacyComposer, setLegacyComposer] = useState(false);
+  const [issue, setIssue] = useState('');
+  const [attempt, retry] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    setIssue('');
+    projectApi(id).kind(controller.signal).then(value => {
+      if (!controller.signal.aborted) { setKind(value.kind); setName(value.name); setLegacyComposer(value.legacyComposer === true); }
+    }, error => { if (!controller.signal.aborted) setIssue(error instanceof Error ? error.message : 'Espace de travail indisponible.'); });
+    return () => controller.abort();
+  }, [id, attempt]);
+  if (issue) return <main className="loading"><Brand/><p role="alert">{issue}</p><button type="button" className="button secondary" onClick={() => retry(n => n + 1)}>Réessayer</button><a href="/">Retour aux sites web</a></main>;
+  if (!kind) return loading;
+  if (kind === 'legacy' && isPrivatePreview) return <StandalonePreview projectId={id}/>;
+  if (kind === 'legacy' && (legacyComposer || new URLSearchParams(location.search).get('mode')==='legacy')) return <Studio projectId={id} legacyComposer={legacyComposer}/>;
+  return <AgentStudio projectId={id} name={name} historical={kind==='legacy'} previewFirst={isPrivatePreview}/>;
+}
+
+createRoot(document.querySelector('#root')!).render(<Suspense fallback={loading}>
+  {editorId ? <EditorEntry id={editorId}/> : <Dashboard/>}
+</Suspense>);

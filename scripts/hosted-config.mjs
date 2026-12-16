@@ -1,0 +1,35 @@
+// Build-time configuration for Workers Builds. Never copy local .dev.vars or the development bindings.
+import { mkdir, writeFile } from 'node:fs/promises';
+import { z } from 'zod';
+
+const slug=z.string().regex(/^[a-z0-9][a-z0-9-]{1,60}[a-z0-9]$/).refine(name=>!/(?:local|placeholder|fixture)/.test(name));
+const host=z.string().max(253).regex(/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/).refine(name=>!/(?:^|\.)(?:localhost|invalid|internal|test|example|local)$/.test(name));
+const schema=z.object({
+  HWS_CF_ACCOUNT:z.literal('0cc2146a799721aa121edfcc4aa6cd1e'),
+  HWS_STUDIO_HOST:host,HWS_PUBLIC_HOST:host,HWS_AGENT_DELIVERY_ZONE:host,HWS_PREVIEW_HOST:host,
+  HWS_AUTH_SERVICE:slug,HWS_AGENT_SERVICE:slug,HWS_DRAFT_BUCKET:slug,HWS_RELEASE_BUCKET:slug,HWS_QUEUE:slug,HWS_DLQ:slug,
+});
+const result=schema.safeParse(process.env);
+if (!result.success) {
+  console.error('Configuration hébergée manquante ou invalide :',result.error.issues.map(issue=>issue.path.join('.')).join(', '));
+  process.exit(1);
+}
+const e=result.data;
+const domains=[e.HWS_STUDIO_HOST,e.HWS_PUBLIC_HOST,e.HWS_PREVIEW_HOST,e.HWS_AGENT_DELIVERY_ZONE];
+if(new Set(domains).size!==domains.length || domains.slice(0,3).some(d=>d.endsWith('.'+e.HWS_AGENT_DELIVERY_ZONE)) ||
+   e.HWS_AUTH_SERVICE===e.HWS_AGENT_SERVICE || e.HWS_DRAFT_BUCKET===e.HWS_RELEASE_BUCKET || e.HWS_QUEUE===e.HWS_DLQ) throw Error('Les domaines et ressources doivent être distincts.');
+const config={
+  name:'hws-site-builder',account_id:e.HWS_CF_ACCOUNT,main:'../src/edge/index.ts',compatibility_date:'2026-05-01',
+  compatibility_flags:['nodejs_compat','fetch_redirect_error'],workers_dev:false,preview_urls:false,
+  assets:{directory:'../dist',binding:'ASSETS',run_worker_first:true},
+  routes:[{pattern:e.HWS_STUDIO_HOST,custom_domain:true},{pattern:e.HWS_PUBLIC_HOST,custom_domain:true},{pattern:`*.${e.HWS_AGENT_DELIVERY_ZONE}/*`,zone_name:e.HWS_AGENT_DELIVERY_ZONE}],
+  vars:{HWS_RUNTIME:'authenticated',HWS_STUDIO_ORIGIN:`https://${e.HWS_STUDIO_HOST}`,HWS_PUBLIC_ORIGIN:`https://${e.HWS_PUBLIC_HOST}`,
+    HWS_AGENT_DELIVERY_ZONE:e.HWS_AGENT_DELIVERY_ZONE,HWS_AGENT_PREVIEW_ORIGINS:`https://${e.HWS_PREVIEW_HOST}`,AI_MODE:'off'},
+  services:[{binding:'HWS_AUTH',service:e.HWS_AUTH_SERVICE},{binding:'HWS_AGENT',service:e.HWS_AGENT_SERVICE}],
+  durable_objects:{bindings:[{name:'WORKSPACES',class_name:'Workspace'},{name:'PROJECT_DIRECTORIES',class_name:'ProjectDirectory'}]},
+  migrations:[{tag:'v1',new_sqlite_classes:['Workspace']},{tag:'v2',new_sqlite_classes:['ProjectDirectory']}],
+  r2_buckets:[{binding:'DRAFT_FILES',bucket_name:e.HWS_DRAFT_BUCKET},{binding:'PUBLIC_FILES',bucket_name:e.HWS_RELEASE_BUCKET}],
+  queues:{producers:[{binding:'PUBLISH_QUEUE',queue:e.HWS_QUEUE}],consumers:[{queue:e.HWS_QUEUE,max_batch_size:5,max_batch_timeout:1,max_concurrency:4,max_retries:3,retry_delay:5,dead_letter_queue:e.HWS_DLQ}]},
+};
+await mkdir('.cloudflare',{recursive:true});
+await writeFile('.cloudflare/worker.json',JSON.stringify(config,null,2)+'\n',{mode:0o600});

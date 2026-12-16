@@ -1,0 +1,81 @@
+.agent-workbench{display:flex;flex-direction:column;min-height:100dvh}
+.agent-workbench-head,.agent-workbench-nav,.agent-workbench-status{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
+.agent-workbench-head{padding:12px clamp(12px,4vw,50px);border-bottom:1px solid var(--border,#7c6e8c55)}
+.agent-workbench-head .icon-button,.agent-workbench-nav button{min-width:44px;min-height:44px}
+.agent-workbench-title{flex:1;min-width:145px;overflow-wrap:anywhere}
+.agent-workbench-title h1{font-size:1.27rem;margin:1px 0}
+.agent-workbench-title small{font-size:.72rem;letter-spacing:.08em;text-transform:uppercase}
+.agent-workbench-nav{padding:8px clamp(12px,4vw,50px);border-bottom:1px solid var(--border,#7c6e8c55)}
+.agent-workbench-nav button{border:0;border-radius:6px;display:inline-flex;align-items:center;gap:7px;padding:6px 12px;color:inherit;font:inherit;background:none;cursor:pointer}
+.agent-workbench-nav button[aria-pressed=true]{outline:1px solid currentColor;outline-offset:-1px;font-weight:600}
+.agent-workbench :is(button,a,pre,ol):focus-visible{outline:2px solid currentColor;outline-offset:3px}
+.agent-workbench-main{flex:1;width:min(100%,1260px);margin-inline:auto;padding:clamp(12px,3vw,38px);min-width:0}
+.agent-workbench-status{font-size:.84rem;margin-bottom:14px}
+.agent-workbench-status .button{margin-inline-start:auto;min-height:44px}
+.agent-workbench-pane{min-width:0;border:1px solid var(--border,#7c6e8c55);border-radius:12px;padding:clamp(12px,2.5vw,26px)}
+.agent-workbench-pane h2{font-size:1.2rem;margin-block:0 8px}
+.agent-workbench-empty{min-height:min(28dvh,230px);display:grid;place-content:center;justify-items:center;text-align:center;gap:8px;padding:12px}
+.agent-workbench-pane iframe{display:block;width:100%;min-height:min(66dvh,720px);border:1px solid var(--border,#7c6e8c55);background:white;border-radius:8px}
+.agent-workbench-log{list-style:none;padding:5px 7px 5px 5px;margin:0;display:grid;gap:10px;align-content:start;max-height:49dvh;min-height:150px;overflow:auto;overflow-wrap:anywhere}
+.agent-message,.agent-tool-event{padding:10px 12px;border:1px solid var(--border,#7c6e8c55);border-radius:8px;min-width:0}
+.agent-message[data-speaker=user]{border-inline-start:3px solid #9867db}
+.agent-message p,.agent-tool-event p{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0}
+.agent-tool-event{display:flex;align-items:center;gap:6px 9px;flex-wrap:wrap;font-size:.84rem}
+.agent-tool-event p{flex-basis:100%}
+.agent-workbench-compose{margin-top:12px;border-top:1px solid var(--border,#7c6e8c55);padding-top:12px;min-width:0}
+.agent-workbench-compose>div{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-top:10px}
+.agent-workbench-compose textarea{resize:vertical;min-width:0;width:100%}
+.agent-workbench-compose :is(button,input){min-height:44px}
+.agent-permission{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px;border:1px solid currentColor;border-radius:8px;margin-block-end:12px;overflow-wrap:anywhere}
+.agent-permission div{flex:1 1 200px;min-width:0}.agent-permission p{margin:3px 0}.agent-permission button{min-height:44px}
+.agent-files-grid{display:grid;grid-template-columns:minmax(155px,240px) minmax(0,1fr);gap:16px}
+.agent-directory ul,.agent-tool-list{list-style:none;padding:0;margin:0;overflow-wrap:anywhere}
+.agent-directory ul{max-height:53dvh;overflow:auto}.agent-directory .button{min-height:44px}.agent-directory li .button{width:100%;justify-content:flex-start}.agent-directory .button span{overflow-wrap:anywhere;min-width:0}
+.agent-directory li button[aria-pressed=true]{font-weight:700;border-color:currentColor}
+.agent-file-view{min-width:0;overflow-wrap:anywhere}.agent-file-view pre{overflow:auto;max-height:57dvh;min-height:60px;border:1px solid var(--border,#7c6e8c55);padding:12px;border-radius:8px;font-size:.83rem}
+.agent-tool-list li{display:flex;flex-wrap:wrap;gap:6px;justify-content:space-between;padding:9px 4px;border-bottom:1px solid var(--border,#7c6e8c55)}
+.agent-terminal{display:flex;flex-direction:column;gap:10px;min-width:0;padding:10px;overflow-wrap:anywhere}
+.agent-terminal-head{display:flex;align-items:center;gap:7px;min-height:44px}.agent-terminal-head h2{font-size:1rem;margin:0;flex:1}
+.agent-terminal-head .icon-button{min-width:44px;min-height:44px}.agent-terminal-note{margin:0}
+.agent-terminal .agent-workbench-nav{padding:0;gap:3px}.agent-terminal .agent-workbench-nav button{font-size:.82rem;padding-inline:6px}
+.agent-terminal .agent-workbench-pane{padding:10px}.agent-terminal .agent-files-grid{grid-template-columns:minmax(0,1fr)}
+.agent-terminal .agent-workbench-status{margin:0}.agent-terminal .agent-workbench-compose{border-top:0;padding-top:0;margin-top:4px}
+.agent-connection-state{border:1px solid var(--border,#7c6e8c55);border-radius:9px;padding:10px 12px}
+.agent-connection-state p{font-size:.86rem;line-height:1.5;margin:5px 0 0}.agent-terminal .agent-workbench-compose>div>.muted{flex:1 1 120px}
+.agent-terminal .agent-workbench-pane iframe{min-height:min(52dvh,480px)}
+.agent-history-entry{padding:2px 10px 12px}.agent-history-entry .button{min-height:44px}.agent-historical-log{margin-top:12px;min-height:0}
+@media(max-width:610px){.agent-workbench-head,.agent-workbench-nav{gap:5px}.agent-workbench-nav button{padding-inline:7px;font-size:.84rem}.agent-files-grid{grid-template-columns:1fr}.agent-directory ul{max-height:31dvh}.agent-workbench-head>.studio-brand{display:none}}
+
+/* The assistant stays beside the project on desktop. On a phone it is one of four views. */
+.dashboard-shell.agent-workbench{display:flex;flex-direction:column;background:var(--studio-bg);color:var(--studio-text);height:auto;min-height:100dvh}
+.agent-workbench-head,.agent-workbench-nav{background:var(--studio-surface);border-color:var(--studio-divider);padding-inline:clamp(12px,2.1vw,34px)}
+.agent-workbench-head{padding-block:8px;gap:12px}.agent-workbench-title small{letter-spacing:.015em;text-transform:none;color:var(--studio-muted)}
+.agent-workbench-title h1{font-size:1rem}.agent-workbench-nav{padding-block:5px;gap:6px}
+.agent-workbench-nav button{font-size:.88rem;font-weight:500;color:var(--studio-muted)}
+.agent-workbench-nav button[aria-pressed=true]{background:var(--studio-soft);color:var(--studio-text);outline:none}
+.agent-workbench-nav button:hover{background:var(--studio-soft)}
+.agent-workbench-main{width:100%;padding:clamp(10px,1.5vw,24px);display:flex}
+.builder-layout{flex:1;min-width:0;display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-content:stretch}
+.builder-caption{display:flex;align-items:center;gap:8px;font-weight:650;padding-bottom:15px;border-bottom:1px solid var(--studio-divider);margin-bottom:14px}
+.builder-caption svg{color:light-dark(#6945ca,#bdacff)}
+.builder-conversation,.builder-output{min-width:0;overflow-wrap:anywhere}
+.agent-workbench .builder-conversation,.agent-workbench .builder-output{background:var(--studio-surface);border-radius:14px;padding:clamp(14px,1.6vw,24px);border:1px solid var(--studio-divider);display:flex;flex-direction:column}
+.agent-workbench .builder-conversation .agent-workbench-pane,.agent-workbench .builder-output .agent-workbench-pane{padding:0;border:0;flex:1;display:flex;flex-direction:column}
+.agent-workbench .agent-workbench-log{flex:1;min-height:135px;max-height:55dvh;padding-inline:0}
+.agent-workbench .agent-workbench-compose{margin-top:auto;border-top:none;background:var(--studio-bg);border:1px solid var(--studio-divider);padding:12px;border-radius:12px}
+.agent-workbench-compose textarea{background:var(--studio-surface);color:var(--studio-text);padding:10px;line-height:1.5;font-size:.96rem;border:1px solid var(--studio-control);border-radius:8px}
+.agent-workbench-compose .model-picker-trigger,.agent-workbench-compose .studio-select{width:auto;min-width:0;max-width:100%;flex:1 1 150px}
+.agent-workbench-compose .studio-select-value{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.builder-welcome{padding-block:clamp(10px,3dvh,42px);line-height:1.5}.builder-welcome h2{font-size:1.25rem;letter-spacing:-.025em;margin:0}
+.builder-archives{display:flex;align-items:center;gap:2px 12px;flex-wrap:wrap;justify-content:space-between;margin-top:8px}
+.builder-archives a,.builder-archives .button{font-size:.8rem;color:var(--studio-muted);display:inline-flex;align-items:center;min-height:44px;padding-inline:0}
+.builder-archives a{text-underline-offset:4px}
+.builder-preview .agent-workbench-empty{flex:1;background:var(--studio-canvas);border-radius:10px;justify-items:center}
+.builder-preview .agent-workbench-empty p{max-width:42ch;line-height:1.6}
+.builder-preview .agent-workbench-empty svg{color:var(--studio-muted)}
+.agent-workbench .builder-output h2{font-size:1rem;margin-bottom:16px}
+.agent-workbench .agent-directory button{white-space:normal;text-align:start;max-width:100%;overflow-wrap:anywhere}
+.agent-terminal .builder-layout:not([data-tab=activity])>.builder-conversation,.agent-terminal .builder-layout[data-tab=activity]>.builder-output{display:none}
+@media(min-width:901px){.agent-workbench .builder-layout{grid-template-columns:minmax(335px,min(34vw,485px)) minmax(0,1fr)}}
+@media(max-width:900px){.agent-workbench .builder-layout:not([data-tab=activity])>.builder-conversation,.agent-workbench .builder-layout[data-tab=activity]>.builder-output{display:none}.agent-workbench .agent-workbench-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px;padding:5px 8px}.agent-workbench .agent-workbench-nav button{justify-content:center;padding:5px 2px;font-size:.8rem}.agent-workbench-head{gap:5px}}
+@media(max-width:530px){.agent-workbench .agent-workbench-nav button{flex-direction:column;font-size:.76rem;gap:4px}.agent-workbench-head .studio-brand{display:none}.agent-workbench-title{min-width:85px}.agent-workbench-title h1{font-size:.89rem}.builder-welcome{padding-block:10px}.agent-workbench .agent-workbench-log{max-height:38dvh}}

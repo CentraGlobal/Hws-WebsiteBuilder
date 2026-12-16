@@ -1,0 +1,23 @@
+node_modules/
+dist/
+.wrangler/
+.dev.vars*
+.env*
+playwright-report/
+test-results/
+*.sqlite*
+*.pem
+*.key
+*.log
+.DS_Store
+.cloudflare/
+.graphify/
+.codebase-memory/
+# Local research and experimental adapters, not a dependency of the product
+scripts/centrale-preview.*
+scripts/qa-centrale.mjs
+scripts/audit-reference.mjs
+runner/opencode-bridge.mjs
+runner/serve.mjs
+runner/fixture-browser.mjs
+runner/smoke.mjs

@@ -1,0 +1,152 @@
+import { expect, test } from '@playwright/test';
+import { chooseOption, confirmPublish, createTestProject, openProjectOptions, showInspector, showStructure } from './helpers';
+
+test('du tableau de bord vide à deux projets distincts, recherche, archivage et restauration', async ({ page }, info) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Refuser l’optionnel' }).click();
+  await expect(page.getByRole('heading', { name: 'Aucun site actif' })).toBeVisible();
+  const created = await createTestProject(page.request, 'Studio Étoile', 'blank');
+  await page.goto(created.editor);
+  await expect(page.getByRole('heading', { name: 'Studio Étoile' })).toBeVisible();
+  expect(await page.locator('.preview img').count()).toBe(0);
+  const first = page.url();
+  await page.getByRole('link', { name: 'Tous les sites', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Studio Étoile' })).toBeVisible();
+  const agency = await createTestProject(page.request, 'Cabinet Indigo', 'business');
+  await page.goto(agency.editor);
+  await expect(page.getByRole('heading', { name: 'Nos services' })).toBeVisible();
+  expect(page.url()).not.toBe(first);
+  await page.getByRole('link', { name: 'Tous les sites', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Cabinet Indigo' })).toBeVisible();
+  await chooseOption(page, page.getByRole('combobox', { name: 'Trier les sites' }), 'Nom A–Z');
+  await expect(page.locator('.project-card h3')).toHaveText(['Cabinet Indigo', 'Studio Étoile']);
+  await expect(page.frameLocator('.project-card iframe').first().locator('.site-copy h1')).toHaveText('Cabinet Indigo');
+  const screenshot = info.outputPath('grille-des-sites.png');
+  await page.screenshot({ path: screenshot, fullPage: true });
+  await info.attach('tableau-de-bord-deux-sites', { path: screenshot, contentType: 'image/png' });
+  await page.getByRole('textbox', { name: 'Rechercher un site' }).fill('etoile');
+  await expect(page.getByRole('heading', { name: 'Cabinet Indigo' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Studio Étoile' })).toBeVisible();
+  await page.getByRole('button', { name: 'Archiver Studio Étoile' }).click();
+  await page.getByRole('button', { name: 'Archiver le projet', exact: true }).click();
+  await expect(page.getByText('Projet archivé.')).toBeVisible();
+  await page.goto(first);
+  await expect(page.getByRole('alert')).toContainText('archivé');
+  await page.getByRole('link', { name: 'Retour aux sites web' }).click();
+  await page.getByRole('navigation').getByRole('button', { name: 'Archives' }).click();
+  await expect(page.getByRole('heading', { name: 'Studio Étoile' })).toBeVisible();
+  await page.getByRole('button', { name: 'Restaurer : Studio Étoile' }).click();
+  await page.getByRole('button', { name: 'Restaurer le projet', exact: true }).click();
+  await page.getByRole('navigation').getByRole('button', { name: 'Sites web' }).click();
+  await expect(page.getByRole('heading', { name: 'Studio Étoile' })).toBeVisible();
+});
+
+test('renommer une route, publier, passer hors ligne puis republier la même révision', async ({ page }) => {
+  const project = await createTestProject(page.request, 'La Mer');
+  await page.goto(project.editor);
+  await page.getByRole('button', { name: 'Refuser l’optionnel' }).click();
+  await showStructure(page);
+  await chooseOption(page, page.getByRole('combobox', { name: 'Page active' }), 'Contact');
+  await page.getByRole('button', { name: 'Paramètres de la page' }).click();
+  await page.getByLabel('Nom (FR)').fill('Nous joindre');
+  await page.getByLabel('Adresse (FR)').fill('nous-joindre');
+  await page.getByRole('button', { name: 'Appliquer les paramètres' }).click();
+  await page.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+  await confirmPublish(page);
+  const live = page.getByRole('link', { name: 'Voir le site', exact: true });
+  await expect(live).toBeVisible();
+  const path = (await live.getAttribute('href'))!;
+  expect((await page.request.get(`${path}fr/nous-joindre/`)).status()).toBe(200);
+  expect((await page.request.get(`${path}fr/contact/`)).status()).toBe(404);
+  await openProjectOptions(page);
+  await page.getByRole('menuitem', { name: 'Mettre hors ligne', exact: true }).click();
+  await page.getByRole('button', { name: 'Confirmer la mise hors ligne' }).click();
+  await expect(live).toHaveCount(0);
+  expect((await page.request.get(path)).status()).toBe(404);
+  await confirmPublish(page);
+  await expect(live).toBeVisible();
+  expect(await live.getAttribute('href')).toBe(path);
+  expect((await page.request.get(`${path}fr/nous-joindre/`)).status()).toBe(200);
+  await page.getByRole('link', { name: 'Tous les sites', exact: true }).click();
+  await page.getByRole('navigation').getByRole('button', { name: 'Publications' }).click();
+  await expect(page.getByRole('heading', { name: 'La Mer' })).toBeVisible();
+  await expect(page.getByText('En ligne', { exact: true })).toBeVisible();
+});
+
+test('tableau de bord utilisable au toucher à 320×740 et 390×844', async ({ browser }, info) => {
+  for (const [width, height] of [[320, 740], [390, 844]]) {
+    const context = await browser.newContext({ baseURL: 'http://127.0.0.1:8788', viewport: { width, height }, hasTouch: true, reducedMotion: 'reduce' });
+    try {
+      const page = await context.newPage();
+      await page.goto('http://127.0.0.1:8788/');
+      await page.getByRole('button', { name: 'Refuser l’optionnel' }).tap();
+      const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
+      expect(await noOverflow()).toBeTruthy();
+      await page.getByRole('button', { name: 'Créer un site', exact: true }).tap();
+      await expect(page.getByRole('dialog')).toBeVisible();
+      expect(await noOverflow()).toBeTruthy();
+      await page.getByLabel('Nom du site').fill('Atelier Indigo');
+      await page.getByLabel('Prompt complet').fill('Créer une vitrine claire avec une présentation et une page de contact.');
+      await expect(page.getByRole('button', { name: 'Démarrer la génération' })).toBeDisabled();
+      const created = await createTestProject(page.request, 'Atelier Indigo', 'blank');
+      await page.goto(created.editor);
+      await expect(page.getByRole('heading', { name: 'Atelier Indigo' })).toBeVisible();
+      await page.getByRole('link', { name: 'Tous les sites', exact: true }).tap();
+      await expect(page.getByRole('heading', { name: 'Atelier Indigo' })).toBeVisible();
+      expect(await noOverflow()).toBeTruthy();
+      const edit = page.getByRole('link', { name: 'Modifier le site : Atelier Indigo' });
+      await expect(edit).toBeVisible();
+      expect((await edit.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await expect(edit).toBeInViewport({ ratio: 1 });
+      if (width === 390) {
+        await expect(page.frameLocator('.project-card iframe').locator('h1')).toHaveText('Atelier Indigo');
+        const screenshot = info.outputPath('grille-mobile.png');
+        await page.screenshot({ path: screenshot, fullPage: true });
+        await info.attach('tableau-de-bord-mobile', { path: screenshot, contentType: 'image/png' });
+      }
+      await edit.tap();
+      await expect(page).toHaveURL(new RegExp(`${created.editor}$`));
+    } finally { await context.close(); }
+  }
+});
+
+test('styles, glisser-déposer et bouton multilingue avec destination réelle', async ({ page }) => {
+  const project = await createTestProject(page.request, 'Service Azur');
+  await page.goto(project.editor);
+  await page.getByRole('button', { name: 'Refuser l’optionnel' }).click();
+  await openProjectOptions(page);
+  await page.getByRole('menuitem', { name: 'Styles du site' }).click();
+  await chooseOption(page, page.getByRole('combobox', { name: 'Palette' }), 'Argile');
+  await chooseOption(page, page.getByRole('combobox', { name: 'Titres' }), 'Instrument Sans');
+  await chooseOption(page, page.getByRole('combobox', { name: 'Espacement' }), 'Compact');
+  await page.getByRole('button', { name: 'Appliquer les styles' }).click();
+  await showInspector(page);
+  await chooseOption(page, page.getByRole('combobox', { name: 'Disposition' }), 'Centrée');
+  await page.getByRole('button', { name: 'Ajouter un bouton' }).click();
+  await page.getByLabel('Libellé (FR)').fill('Nous contacter');
+  await page.getByLabel('Libellé (EN)').fill('Contact us');
+  await chooseOption(page, page.getByRole('combobox', { name: 'Page de destination' }), 'Contact');
+  await page.getByRole('button', { name: 'Enregistrer le bouton' }).click();
+  await showStructure(page);
+  await page.getByRole('button', { name: 'Ajouter une section' }).click();
+  await page.getByRole('button', { name: 'Ajouter du texte' }).click();
+  const heading = page.getByRole('textbox', { name: 'Titre', exact: true });
+  await heading.fill('Notre méthode');
+  const nodes = page.getByRole('complementary', { name: 'Structure du site' }).locator('.nodes');
+  await nodes.getByRole('button', { name: /Notre méthode/ }).dragTo(nodes.getByRole('button', { name: /Nos services/ }));
+  await expect(page.locator('.site-copy h2')).toHaveText(['Notre méthode', 'Nos services']);
+  await page.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+  await confirmPublish(page);
+  const live = page.getByRole('link', { name: 'Voir le site', exact: true });
+  const path = (await live.getAttribute('href'))!;
+  await page.goto(`${path}fr/`);
+  await expect(page.locator('.site-view')).toHaveAttribute('data-theme', 'clay');
+  await expect(page.locator('.site-view')).toHaveAttribute('data-typography', 'modern');
+  await expect(page.locator('.site-hero')).toHaveCSS('text-align', 'center');
+  const cta = page.getByRole('link', { name: 'Nous contacter' });
+  await expect(cta).toHaveAttribute('href', `${path}fr/contact/`);
+  await cta.click();
+  await expect(page).toHaveURL(`${path}fr/contact/`);
+  await page.goto(`${path}en/`);
+  await expect(page.getByRole('link', { name: 'Contact us' })).toHaveAttribute('href', `${path}en/contact/`);
+});

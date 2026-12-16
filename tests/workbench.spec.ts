@@ -1,0 +1,98 @@
+import { expect, test } from '@playwright/test';
+import { confirmPublish, createTestProject, jsonWrite, openProjectOptions } from './helpers';
+
+test('l’atelier Hostinger-inspiré reste lisible, le panneau et le mode sélection fonctionnent', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1170, height: 700 });
+  const project = await createTestProject(page.request, 'Studio Meridian');
+  await page.goto(project.editor);
+  await page.getByRole('button', { name: 'Refuser l’optionnel' }).click();
+  const composer = page.getByLabel('Votre demande');
+  await expect(composer).toBeVisible();
+  const rail = page.getByRole('separator', { name: 'Largeur du panneau' });
+  await rail.focus(); await rail.press('ArrowRight');
+  await expect(rail).toHaveAttribute('aria-valuenow', '360');
+  await rail.dblclick();
+  await expect(rail).toHaveAttribute('aria-valuenow', '340');
+  await expect(page.locator('.preview iframe')).toHaveCount(0);
+  const toggle = page.getByRole('switch', { name: 'Sélectionner et modifier' });
+  const selected = page.getByRole('button', { name: 'Sélectionner « Studio Meridian »' });
+  await expect(selected).toBeVisible();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await expect(selected).toHaveCount(0);
+  await page.getByRole('navigation', { name: 'Navigation du site' }).getByRole('button', { name: 'Contact', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Contact', exact: true })).toBeVisible();
+  await toggle.click();
+  await page.getByRole('button', { name: 'Sélectionner « Contact »' }).click();
+  await expect(page.getByRole('complementary', { name: 'Outils d’édition' })).toBeVisible();
+  await page.getByRole('button', { name: 'Fermer l’inspecteur' }).click();
+  await expect(composer).toBeVisible();
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow).toBe(0);
+  await info.attach('atelier-1170', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
+});
+
+test('Aperçu, HTML et JSON correspondent aux révisions et à la langue du projet', async ({ page }, info) => {
+  const project = await createTestProject(page.request, 'Mer & Lumière');
+  await page.goto(project.editor);
+  await page.getByRole('button', { name: 'Refuser l’optionnel' }).click();
+  const views = page.getByRole('navigation', { name: 'Espace de travail', exact: true });
+  await expect(views.getByRole('button')).toHaveCount(2);
+  await expect(views.getByRole('button', { name: 'Données' })).toHaveCount(0);
+  await page.getByRole('navigation', { name: 'Navigation du site' }).getByRole('button', { name: 'Contact', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Contact', exact: true })).toBeVisible();
+  await page.getByRole('group', { name: 'Langue de l’aperçu' }).getByRole('button', { name: 'EN' }).click();
+  await views.getByRole('button', { name: 'Code', exact: true }).click();
+  await page.getByRole('button', { name: 'HTML', exact: true }).click();
+  await expect(page.getByLabel('Source HTML')).toContainText('<html lang="en">');
+  await expect(page.getByLabel('Source HTML')).toContainText('<title>Contact — Mer &amp; Lumière</title>');
+  const dl = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Télécharger', exact: true }).click();
+  expect((await dl).suggestedFilename()).toBe('contact-en.html');
+  await page.getByRole('button', { name: 'JSON', exact: true }).click();
+  await expect(page.getByLabel('Document JSON')).toContainText('"name": "Mer & Lumière"');
+  await info.attach('vue-code', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
+});
+
+test('historique optimiste : restaurer une révision sans toucher au site public', async ({ page }) => {
+  const project = await createTestProject(page.request, 'Version originale');
+  await page.goto(project.editor);
+  await page.getByRole('button', { name: 'Refuser l’optionnel' }).click();
+  await page.getByRole('button', { name: 'Sélectionner « Version originale »' }).click();
+  await page.getByRole('textbox', { name: 'Titre', exact: true }).fill('Version publiée');
+  await page.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+  await confirmPublish(page);
+  const href = (await page.getByRole('link', { name: 'Voir le site' }).getAttribute('href'))!;
+  await openProjectOptions(page);
+  await page.getByRole('menuitem', { name: 'Historique des versions', exact: true }).click();
+  await expect(page.getByRole('dialog').getByText('Publiée', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Restaurer la révision 0' }).click();
+  await page.getByRole('button', { name: 'Confirmer la restauration' }).click();
+  await expect(page.getByRole('heading', { name: 'Version originale', exact: true })).toBeVisible();
+  const live = await page.request.get(href);
+  expect(await live.text()).toContain('<h1>Version publiée</h1>');
+  const versions = await (await page.request.get(`${project.api}/versions`)).json();
+  expect(versions.versions[0]).toMatchObject({ revision: 2, restoredFrom: 0 });
+  expect((await page.request.post(`${project.api}/versions`, { headers: jsonWrite, data: { revision: 1, from: 0 } })).status()).toBe(409);
+});
+
+test('navigation entre chat, aperçu, code et historique sur téléphone, sans débordement', async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const project = await createTestProject(page.request, 'Atelier Mer');
+  await page.goto(project.editor);
+  await page.getByRole('button', { name: 'Refuser l’optionnel' }).click();
+  await page.getByRole('group', { name: 'Vues de l’éditeur' }).getByRole('button', { name: 'Chat' }).click();
+  await expect(page.getByLabel('Votre demande')).toBeVisible();
+  const nav = page.getByRole('navigation', { name: 'Espace de travail', exact: true });
+  await expect(nav.getByRole('button')).toHaveCount(2);
+  await nav.getByRole('button', { name: 'Aperçu', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Aperçu du site' })).toBeVisible();
+  await nav.getByRole('button', { name: 'Code', exact: true }).click();
+  await page.getByRole('button', { name: 'HTML', exact: true }).click();
+  await expect(page.getByLabel('Source HTML')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBeTruthy();
+  await openProjectOptions(page);
+  await page.getByRole('menuitem', { name: 'Historique des versions', exact: true }).click();
+  await expect(page.getByRole('dialog').getByText('Révision 0')).toBeVisible();
+  await info.attach('historique-mobile', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
+});

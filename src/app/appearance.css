@@ -1,0 +1,155 @@
+/* Semantic colors for the Studio chrome only. The site preview keeps its own palette. */
+html[data-hws-studio] { color-scheme: light; }
+html[data-hws-studio][data-appearance="dark"] { color-scheme: dark; }
+@media (prefers-color-scheme: dark) {
+  html[data-hws-studio]:not([data-appearance="light"]) { color-scheme: dark; }
+}
+
+html[data-hws-studio] {
+  --studio-bg: light-dark(#f6f7fa, #14151d);
+  --studio-surface: light-dark(#ffffff, #1d1f2a);
+  --studio-canvas: light-dark(#edf0f5, #1a1c26);
+  --studio-soft: light-dark(#eef0f6, #292c3b);
+  --studio-text: light-dark(#1a2030, #f4f3f9);
+  --studio-muted: light-dark(#48536b, #bdc3d7);
+  --studio-divider: light-dark(#d6dbe5, #3f4356);
+  --studio-control: light-dark(#7a859e, #73809a);
+  --studio-accent: light-dark(#5033b7, #cfbdff);
+  --studio-accent-bg: light-dark(#eee9ff, #382e51);
+  --studio-accent-edge: light-dark(#7758cb, #a088e5);
+  --studio-primary: light-dark(#5337bf, #6546cc);
+  --studio-primary-hover: light-dark(#4528a9, #5839bd);
+  --studio-focus: light-dark(#5236bc, #c9b4ff);
+  --studio-success: light-dark(#1c6044, #a9e2c3);
+  --studio-success-bg: light-dark(#e7f5ed, #233c35);
+  --studio-alert: light-dark(#7d430b, #f8d29e);
+  --studio-alert-bg: light-dark(#fff2dd, #3d3027);
+  --studio-danger: light-dark(#97253e, #ffc0d0);
+  --studio-danger-bg: light-dark(#fff0f3, #482b38);
+  --studio-shadow: light-dark(#25324816, #0809125c);
+  --focus: var(--studio-focus);
+  background: var(--studio-bg);
+  color: var(--studio-text);
+}
+
+html[data-hws-studio] :is(.dashboard-shell,.lab,.loading) {
+  --ink: var(--studio-text);
+  --muted: var(--studio-muted);
+  --line: var(--studio-divider);
+  --focus: var(--studio-focus);
+  --primary: var(--studio-primary);
+  --primary-hover: var(--studio-primary-hover);
+  --tint: var(--studio-accent-bg);
+  --lab-bg: var(--studio-bg);
+  --lab-rail: var(--studio-surface);
+  --lab-line: var(--studio-divider);
+  --lab-copy: var(--studio-text);
+  --lab-muted: var(--studio-muted);
+  --lab-violet: var(--studio-accent);
+  background: var(--studio-bg);
+  color: var(--studio-text);
+  color-scheme: inherit;
+}
+
+/* Shared chrome, dialogs and form states. */
+.lab .icon-button,.dashboard-shell .icon-button { color: var(--studio-muted); }
+.lab .icon-button:hover:not(:disabled),.dashboard-shell .icon-button:hover:not(:disabled) { background: var(--studio-soft); color: var(--studio-text); }
+.lab .button.primary,.dashboard-shell .button.primary { background: var(--studio-primary); border-color: var(--studio-primary); color: #fff; }
+.lab .button.primary:hover:not(:disabled),.dashboard-shell .button.primary:hover:not(:disabled) { background: var(--studio-primary-hover); }
+.lab :is(.button.secondary,.button.quiet),.dashboard-shell :is(.button.secondary,.button.quiet) { background: var(--studio-surface); color: var(--studio-text); border-color: var(--studio-divider); }
+.lab :is(.button.secondary,.button.quiet):hover:not(:disabled),.dashboard-shell :is(.button.secondary,.button.quiet):hover:not(:disabled) { background: var(--studio-accent-bg); border-color: var(--studio-accent-edge); color: var(--studio-accent); }
+.lab .button:disabled,.dashboard-shell .button:disabled { background: var(--studio-soft); color: var(--studio-muted); border-color: var(--studio-divider); opacity: 1; box-shadow: none; }
+.lab .icon-button:disabled,.dashboard-shell .icon-button:disabled { opacity: .72; }
+.lab .studio-brand,.dashboard-shell .studio-brand,.loading .studio-brand { color: var(--studio-text); }
+.lab .studio-brand-mark,.dashboard-shell .studio-brand-mark { background: var(--studio-primary); color: #fff; border: 0; box-shadow: none; }
+.lab .skip,.dashboard-shell .skip { background: var(--studio-surface); color: var(--studio-text); }
+.lab .dialog,.dashboard-shell .dialog { background: var(--studio-surface); color: var(--studio-text); border-color: var(--studio-control); }
+.lab .dialog::backdrop,.dashboard-shell .dialog::backdrop { background: #0809199a; }
+.lab .form-label :is(input,textarea,select),.dashboard-shell .form-label :is(input,textarea,select) { background: var(--studio-surface); border-color: var(--studio-control); color: var(--studio-text); }
+.lab .form-label :is(input,textarea,select):disabled,.dashboard-shell .form-label :is(input,textarea,select):disabled { background: var(--studio-soft); color: var(--studio-muted); opacity: 1; }
+.lab ::placeholder,.dashboard-shell ::placeholder { color: var(--studio-muted); opacity: 1; }
+.lab .inline-error,.dashboard-shell .inline-error { color: var(--studio-danger); }
+.lab .errorbar { background: var(--studio-danger-bg); color: var(--studio-danger); }
+.lab :is(.publish-address,.data-routes code) { color: var(--studio-accent); background: var(--studio-accent-bg); }
+html[data-hws-studio] .hws-consent { background: var(--studio-surface); color: var(--studio-text); border-color: var(--studio-control); }
+html[data-hws-studio] .hws-consent button { background: var(--studio-soft); color: var(--studio-text); border-color: var(--studio-control); }
+html[data-hws-studio] .hws-consent button:first-of-type { background: var(--studio-primary); color: #fff; border-color: var(--studio-primary); }
+html[data-hws-studio] .hws-consent :is(button,input):focus-visible { outline-color: var(--studio-focus); }
+
+/* Dashboard: one navigation and one primary action. */
+.dashboard-shell :is(.dashboard-header,.dashboard-rail,.app-footer) { background: var(--studio-surface); color: var(--studio-text); }
+.dashboard-shell .dashboard-rail { border-right: 1px solid var(--studio-divider); }
+.dashboard-shell :is(.dashboard-nav button,.rail-help) { color: var(--studio-muted); }
+.dashboard-shell :is(.dashboard-nav button,.rail-help):hover { background: var(--studio-soft); color: var(--studio-text); }
+.dashboard-shell .dashboard-nav button[aria-current] { background: var(--studio-accent-bg); border-color: var(--studio-accent-edge); color: var(--studio-accent); }
+.dashboard-shell .dashboard-nav button[aria-current] svg { color: currentColor; }
+.dashboard-shell .rail-help { border-color: var(--studio-divider); }
+.dashboard-shell .env-indicator,.dashboard-shell .env-indicator i { color: var(--studio-muted); }
+.dashboard-shell .dashboard-controls { display: flex; align-items: center; gap: 5px; }
+.dashboard-shell :is(.site-glyph,.empty-icon) { background: var(--studio-soft); color: var(--studio-accent); }
+.dashboard-shell .list-head h2 small { background: var(--studio-soft); color: var(--studio-muted); }
+.dashboard-shell .search-field { background: var(--studio-surface); border-color: var(--studio-control); color: var(--studio-muted); }
+.dashboard-shell .layout-choice:has(input:checked) { background: var(--studio-accent-bg); border-color: var(--studio-accent-edge); }
+.dashboard-shell .layout-choice>svg { color: var(--studio-accent); }
+.dashboard-shell .dashboard-note { background: var(--studio-success-bg); color: var(--studio-success); }
+.dashboard-shell .dashboard-heading { margin-bottom: 20px; }
+.dashboard-shell .list-empty { min-height: 175px; }
+.lab .status-chip,.dashboard-shell .status-chip { color: var(--studio-muted); background: var(--studio-soft); }
+.lab .status-chip[data-tone=info],.dashboard-shell .status-chip[data-tone=info] { color: var(--studio-accent); background: var(--studio-accent-bg); }
+.lab .status-chip[data-tone=positive],.dashboard-shell .status-chip[data-tone=positive] { color: var(--studio-success); background: var(--studio-success-bg); }
+.lab .status-chip[data-tone=warning],.dashboard-shell .status-chip[data-tone=warning] { color: var(--studio-alert); background: var(--studio-alert-bg); }
+
+/* Editor palette; the customer page is excluded intentionally. */
+.lab :is(.lab-header,.lab-utility,.lab-rail,.lab-stage-bar,.lab-mobile-tabs,.lab-inspector,.lab-stage) { background: var(--studio-surface); border-color: var(--studio-divider); }
+.lab .lab-divider { background: var(--studio-divider); }
+.lab .lab-project input:hover,.lab .lab-project input:focus { background: var(--studio-soft); border-color: var(--studio-control); }
+.lab .lab-publish { box-shadow: none; }
+.lab .lab-segments { background: var(--studio-bg); border-color: var(--studio-divider); }
+.lab :is(.lab-segments,.lab-mobile-tabs) button:hover { background: var(--studio-soft); color: var(--studio-text); }
+.lab :is(.lab-segments,.lab-mobile-tabs) button[aria-pressed=true],.lab .lab-preview-controls .icon-button[aria-pressed=true] { background: var(--studio-accent-bg); color: var(--studio-accent); border-color: var(--studio-accent-edge); }
+.lab .lab-status svg,.lab .lab-status .feedback { color: var(--studio-success); }
+.lab .lab-status .dot.pending { background: var(--studio-alert); }
+.lab .lab-select-mode { color: var(--studio-text); }
+.lab .lab-select-mode:hover { background: var(--studio-soft); }
+.lab :is(.lab-select-mode>svg,.address-dot) { color: var(--studio-accent); }
+.lab .address-dot,.lab .lab-canvas-label i { background: var(--studio-accent); }
+.lab .switch-track { background: var(--studio-control); }
+.lab .lab-select-mode[aria-checked=true] .switch-track { background: var(--studio-primary); }
+.lab .lab-address:not(:hover,[data-state=open]) { background: var(--studio-surface); border-color: var(--studio-control); color: var(--studio-text); }
+.lab .lab-splitter::before { background: var(--studio-control); }
+.lab .lab-splitter:is(:hover,:focus-visible)::before { background: var(--studio-accent); }
+.lab .lab-stage-content,.lab .lab-stage-content:not([data-view=preview]) { background: var(--studio-canvas); }
+.lab .lab-canvas-label span { color: var(--studio-muted); background: var(--studio-surface); border-color: var(--studio-divider); }
+.lab .lab-canvas-hint,.lab .lab-footer { color: var(--studio-muted); }
+.lab .lab-footer a { color: var(--studio-accent); }
+.lab .preview { border-color: #8992a4; box-shadow: 0 8px 24px var(--studio-shadow); }
+.lab :is(.lab-rail,.lab-inspector) .section-kicker { color: var(--studio-muted); }
+.lab .lab-rail .nodes button { color: var(--studio-text); }
+.lab .lab-rail .nodes button:hover { background: var(--studio-soft); }
+.lab .lab-rail .nodes button[aria-pressed=true],.lab .lab-inspector .tool-tabs>span { color: var(--studio-accent); background: var(--studio-accent-bg); border-color: var(--studio-accent-edge); }
+.lab .lab-inspector .tool-tabs button { color: var(--studio-muted); }
+.lab .lab-inspector .tool-tabs button:hover { background: var(--studio-soft); color: var(--studio-text); }
+.lab .upload-label { background: var(--studio-surface); color: var(--studio-accent); border-color: var(--studio-control); }
+.lab .upload-label:hover { background: var(--studio-accent-bg); }
+
+/* Data and library share the Studio palette. */
+.lab .media-grid button>small { color: var(--studio-muted); }
+.lab :is(.view-metrics svg,.version-list li>svg,.workbench-kicker) { color: var(--studio-accent); }
+.lab :is(.media-grid button,.view-metrics>div,.data-sheet) { background: var(--studio-surface); color: var(--studio-text); border-color: var(--studio-divider); }
+.lab :is(.media-grid button:hover,.media-grid button[aria-pressed=true]) { background: var(--studio-accent-bg); color: var(--studio-accent); border-color: var(--studio-accent-edge); }
+.lab .media-tools .search-field { background: var(--studio-surface); color: var(--studio-muted); border-color: var(--studio-control); }
+.lab .view-metrics strong { color: var(--studio-text); }
+.lab .code-view pre { background: var(--studio-surface); color: var(--studio-text); }
+.lab :is(.code-notice,.history-confirm) { background: var(--studio-alert-bg); color: var(--studio-alert); }
+
+/* Swap foreground/background together: interpolating enabled and theme colors can
+   produce low-contrast intermediate frames even if both endpoints pass. */
+.dashboard-shell button,.lab button:not(.site-view button),.lab .lab-project input,.appearance-control { transition: none; }
+@media (max-width: 780px) {
+  .lab .lab-utility { display: flex; align-items: center; justify-content: space-between; }
+  .dashboard-shell .dashboard-rail { border-right: 0; border-bottom: 1px solid var(--studio-divider); }
+}
+@media (max-width: 350px) {
+  .lab-header .top-actions .appearance-control,.lab-header .top-actions .project-options-toggle { width: 44px; min-width: 44px; }
+  .dashboard-controls .env-indicator { display: none; }
+}

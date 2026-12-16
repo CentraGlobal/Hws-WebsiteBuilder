@@ -1,0 +1,13 @@
+# HWS Studio — du créateur de sites à une plateforme produit
+
+**Direction actuelle : un parcours de sites à la Hostinger dans un workspace d’agents à la CCode.** Le Studio ne construit pas le site. Le [contrat d’automatisation](AUTOMATION.md) gouverne les nouveaux projets : choix d’un modèle du runtime → consigne → activité, fichiers et aperçu. Prochain palier : raccorder le runtime isolé HWS, ses outils et ses quotas, puis valider une exécution réelle autorisée et le cycle de livraison séparé. Le tableau ci-dessous ne décrit que l’héritage et sa recette ; ne pas en faire le modèle d’un nouveau projet.
+
+| Axe | Livré et testé localement | Prochaine capacité à livrer et condition de sortie |
+|---|---|---|
+| Création et édition | Création par modèle IA et prompt, première révision validée, éditeur visuel et code, contrôles de publication | Tester des prompts sur des modèles réels et des projets utilisateurs complets, élargir les composants et les workflows collaboratifs. |
+| Agent | Chat, contexte ciblé, capture JPEG limitée à la zone, propositions atomiques et versionnées. Les modèles restent inactifs sans configuration | Raccorder les modèles validés puis vérifier des sorties réelles, coûts, limites, reprises, erreurs, confidentialité et qualité. Ne pas appeler un fournisseur sans activation explicite. |
+| Projet exécutable | Rendu sûr de la structure HWS, fichiers auxiliaires versionnés non exécutés, export statique autonome | Si l’objectif est l’exécution d’applications arbitraires, prévoir un environnement de construction isolé par projet, artefacts immuables, quotas et aperçu isolé des sessions du Studio. Aucun code client exécuté dans le Worker principal tant que l’isolation n’est pas vérifiée. |
+| Équipe et diffusion | Session locale de recette, droits côté adaptateur, éditeur privé, historique et restauration du brouillon, publication asynchrone locale contrôlée | Auth réelle en staging, invitation et rôles de projet, audit d’isolation, domaines, exploitation et rollback de la diffusion, tests de reprise et de capacité. |
+| Ouverture | Suites de tests navigateur et build local, guide de raccordement | GitHub cible puis Git → Cloudflare, tests publics et vérification du commit déployé, quotas sur le compte réel, métriques terrain. Le code de facturation conservé n’est pas un prérequis à la recette locale. |
+
+Le Studio vise des sites éditables et des workflows de modification sans surprises. La parité Horizons et le niveau de production ne sont pas revendiqués avant les capacités et vérifications ci-dessus. Voir [QA](QA.md) et [déploiement](DEPLOYMENT.md).

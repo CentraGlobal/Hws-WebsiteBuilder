@@ -1,0 +1,84 @@
+import {mkdir,writeFile,readFile,readdir,lstat,unlink} from 'node:fs/promises';
+import {dirname} from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {satisfies} from 'semver';
+import {assetPath} from './assets.mjs';
+import {browse} from './browser.mjs';
+
+// Only this trusted program is invoked by Docker. No host files or service credentials are mounted.
+const packages=JSON.parse(await readFile('/kit/package.json','utf8')).dependencies;
+const installed={};
+for (const name of Object.keys(packages)) {
+  installed[name]=JSON.parse(await readFile(`/kit/node_modules/${name}/package.json`,'utf8')).version;
+}
+async function compile({files,output,task}) {
+  const manifest=JSON.parse(new Map(files).get('package.json')??'{}');
+  if(!manifest.scripts?.build) throw Error('Missing package.json script: build');
+  const chosen={};
+  for(const deps of [manifest.dependencies,manifest.devDependencies,manifest.optionalDependencies]) {
+    for(const [name,range] of Object.entries(deps??{})) {
+      if(!Object.hasOwn(installed,name)||typeof range!=='string'||!satisfies(installed[name],range)) {
+        throw Error(`Package not in the approved image: ${name}@${range}. Available: ${Object.hasOwn(installed,name)?installed[name]:'none'}`);
+      }
+      chosen[name]=packages[name];
+    }
+  }
+  // Resolve only from the operator's integrity-locked graph. No user files, npmrc, scripts,
+  // overrides, registry URLs, tokens or host directories are present during installation.
+  const lock=JSON.parse(await readFile('/kit/package-lock.json','utf8'));
+  lock.packages[''].dependencies=chosen;
+  await writeFile('package.json',JSON.stringify({private:true,dependencies:chosen}));
+  await writeFile('package-lock.json',JSON.stringify(lock));
+  const install=spawnSync('npm',['ci','--offline','--cache=/kit/cache','--ignore-scripts','--no-audit','--no-fund','--logs-max=0'],{encoding:'utf8',timeout:35000,maxBuffer:64000});
+  if(install.status!==0) throw Error(`Installation hors ligne impossible : ${install.stderr.slice(-800)}`);
+  await unlink('package.json');await unlink('package-lock.json');
+  for(const [path,text] of files) {
+    if(!path||path.split('/').some(p=>!p||p==='.'||p==='..'||p==='node_modules'||p==='.npmrc')) throw Error('Invalid path');
+    await mkdir(dirname(path),{recursive:true});await writeFile(path,text,{flag:'wx'});
+  }
+  const result=spawnSync('npm',['--offline','--ignore-scripts','run','build'],{encoding:'utf8',timeout:100000,maxBuffer:256000,env:{...process.env,CI:'true',RAYON_NUM_THREADS:'2',UV_THREADPOOL_SIZE:'2',NODE_OPTIONS:'--max-old-space-size=1350'}});
+  if(result.status!==0) throw Error(`Build failed (${result.status??result.signal}): ${[result.stdout,result.stderr].join('\n').slice(-2500)}`);
+  if(task==='next') {
+    if(!(await lstat('.next/BUILD_ID')).isFile()) throw Error('Next.js build not found');
+    return {built:true};
+  }
+  if(!/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(output)) throw Error('Invalid output');
+  let dir='.';
+  for(const segment of output.split('/')) {
+    dir+='/'+segment;
+    if(!(await lstat(dir).catch(()=>null))?.isDirectory()) throw Error(`Missing static output: ${output}. For Next.js use output: 'export'.`);
+  }
+  const assets=[];
+  let bytes=0,visited=0;
+  async function walk(prefix='') {
+    for(const file of await readdir(dir+'/'+prefix,{withFileTypes:true})) {
+      if(++visited>2200||prefix.length>370) throw Error('Directory limit');
+      const name=prefix+file.name;
+      if(file.isSymbolicLink()) throw Error('Symbolic links are not publishable');
+      if(file.isDirectory()) {await walk(name+'/');continue;}
+      if(!file.isFile()||!assetPath(name)) continue;
+      const meta=await lstat(dir+'/'+name);
+      bytes+=meta.size;
+      if(!meta.isFile()||meta.nlink!==1||meta.size>4_000_000||bytes>12_000_000||assets.length>=600) throw Error('Invalid artifact or output limit exceeded');
+      assets.push([name,(await readFile(dir+'/'+name)).toString('base64')]);
+    }
+  }
+  await walk();return {assets};
+}
+async function render({route}) {
+  const url=new URL(route,'http://127.0.0.1:3000');
+  if(url.origin!=='http://127.0.0.1:3000') throw Error('Invalid server path');
+  const response=await fetch(url,{redirect:'manual',signal:AbortSignal.timeout(6500)});
+  if(!response.ok) return {status:response.status};
+  let n=0;const chunks=[];
+  for await(const chunk of response.body) {
+    n+=chunk.length;if(n>4000000)throw Error('Response limit');chunks.push(chunk);
+  }
+  return {status:200,body:Buffer.concat(chunks).toString('base64'),type:response.headers.get('content-type')?.split(';')[0]};
+}
+try {
+  let text='';process.stdin.setEncoding('utf8');for await (const part of process.stdin) text+=part;
+  const input=JSON.parse(text);
+  const result=input.task==='render'?await render(input):input.task==='browser'?await browse(input):input.task==='catalog'?{installed}:await compile(input);
+  process.stdout.write(JSON.stringify(result));
+} catch(error) {process.stderr.write(String(error.message).slice(-2600));process.exitCode=1;}
