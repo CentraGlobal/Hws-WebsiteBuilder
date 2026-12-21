@@ -19,6 +19,5 @@
 .agent-delivery .version-detail li{background:var(--studio-bg);padding:7px 10px;border-radius:6px}
 .agent-delivery .version-detail p{margin:10px 0}.agent-delivery h3{margin-block:20px 10px}
 @media(min-width:901px) and (min-height:650px){.agent-workbench .agent-workbench-log{max-height:clamp(150px,calc(100dvh - 570px),62dvh)}}
-@media(max-width:900px){.dashboard-shell.agent-workbench .agent-workbench-nav{grid-template-columns:repeat(5,minmax(0,1fr))}}
 @media(max-width:380px){.dashboard-shell.agent-workbench .agent-workbench-nav button{font-size:.71rem;padding-inline:0}.proof-actions .button{flex:1 1 100%;justify-content:center}}
-@media(max-width:900px){.agent-workbench .agent-workbench-nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0}.agent-workbench .agent-workbench-nav button{padding:4px 0;font-size:clamp(.68rem,3.25vw,.8rem)}.agent-workbench .builder-layout:not([data-tab=activity]):has(.agent-permission)>.builder-conversation{display:block}.agent-workbench .builder-layout:not([data-tab=activity])>.builder-conversation>:not(.agent-permission){display:none}}
+@media(max-width:900px){.agent-workbench .agent-workbench-nav{display:grid;gap:0}.agent-workbench .agent-workbench-nav button{padding:4px 0;font-size:clamp(.68rem,3.25vw,.8rem)}.agent-workbench .builder-layout:not([data-tab=activity]):has(.agent-permission)>.builder-conversation{display:block}.agent-workbench .builder-layout:not([data-tab=activity])>.builder-conversation>:not(.agent-permission){display:none}}

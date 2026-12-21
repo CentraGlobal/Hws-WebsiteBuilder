@@ -20,8 +20,12 @@ jobs:
       - run: npx playwright install --with-deps chromium webkit
       - run: npm run test:e2e
       - run: npm run test:automation
+      - run: npm run test:accounts
+      - run: npm run check:remote
       - run: npm run test:builder
+      - run: npm run test:multisite
       - run: npm run sandbox:prepare
+      - run: npm run test:remote
       - run: npm run test:isolated
       - run: npm run test:delivery
         env:

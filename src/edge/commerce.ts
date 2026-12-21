@@ -3,6 +3,7 @@ import { offers, topup, trial, type CommerceSummary, type CreditSource, type Off
 import { HttpError } from './http';
 
 const day = 86_400_000;
+export const developmentProjectLimit = 24;
 const walletKey = 'commerce:wallet';
 const subscriptionKey = 'commerce:subscription';
 const trialKey = 'commerce:trial';
@@ -20,7 +21,7 @@ const inDate = (p: Pack, now: number) => p.expiresAt === null || p.expiresAt > n
 export const getSubscription = (store: KV) => store.get<SubscriptionState>(subscriptionKey);
 
 export function status(store: KV, enforce: boolean, now: number, startTrial = true): Access {
-  if (!enforce) return { status: 'development', until: null, plan: null, canEdit: true, canPublish: true, limit: 24 };
+  if (!enforce) return { status: 'development', until: null, plan: null, canEdit: true, canPublish: true, limit: developmentProjectLimit };
   const sub = getSubscription(store);
   if (sub) {
     const active = sub.status === 'active' && sub.until > now;

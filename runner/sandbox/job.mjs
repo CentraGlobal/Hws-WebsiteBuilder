@@ -12,6 +12,18 @@ const installed={};
 for (const name of Object.keys(packages)) {
   installed[name]=JSON.parse(await readFile(`/kit/node_modules/${name}/package.json`,'utf8')).version;
 }
+async function image({data,type,format}) {
+  const {default:sharp}=await import('sharp');
+  const bytes=Buffer.from(data,'base64');
+  if(!['jpeg','png','webp'].includes(format)||bytes.length>4000000)throw Error('Unsupported image');
+  const decoder=sharp(bytes,{limitInputPixels:32000000,failOn:'warning'});
+  const meta=await decoder.metadata();
+  if(!['jpeg','png','webp'].includes(meta.format)||type!==`image/${meta.format}`||meta.pages>1)throw Error('Invalid image');
+  const output=await decoder.rotate().resize({width:2560,height:2560,fit:'inside',withoutEnlargement:true})
+    .toFormat(format,format==='png'?{compressionLevel:8}:{quality:86}).toBuffer({resolveWithObject:true});
+  if(output.data.length>4000000)throw Error('Image too large');
+  return {width:output.info.width,height:output.info.height,data:output.data.toString('base64')};
+}
 async function compile({files,output,task}) {
   const manifest=JSON.parse(new Map(files).get('package.json')??'{}');
   if(!manifest.scripts?.build) throw Error('Missing package.json script: build');
@@ -35,10 +47,18 @@ async function compile({files,output,task}) {
   await unlink('package.json');await unlink('package-lock.json');
   for(const [path,text] of files) {
     if(!path||path.split('/').some(p=>!p||p==='.'||p==='..'||p==='node_modules'||p==='.npmrc')) throw Error('Invalid path');
-    await mkdir(dirname(path),{recursive:true});await writeFile(path,text,{flag:'wx'});
+    if(typeof text!=='string'&&(!assetPath(path)||!/\.(?:jpe?g|png|webp)$/i.test(path)||typeof text?.base64!=='string'))throw Error('Invalid binary asset');
+    await mkdir(dirname(path),{recursive:true});await writeFile(path,typeof text==='string'?text:Buffer.from(text.base64,'base64'),{flag:'wx'});
   }
   const result=spawnSync('npm',['--offline','--ignore-scripts','run','build'],{encoding:'utf8',timeout:100000,maxBuffer:256000,env:{...process.env,CI:'true',RAYON_NUM_THREADS:'2',UV_THREADPOOL_SIZE:'2',NODE_OPTIONS:'--max-old-space-size=1350'}});
-  if(result.status!==0) throw Error(`Build failed (${result.status??result.signal}): ${[result.stdout,result.stderr].join('\n').slice(-2500)}`);
+  if(result.status!==0) {
+    // Preserve the cause and import location, not the tail of Vite's async stack.
+    const lines=[result.stderr,result.stdout].join('\n').replace(/\x1b\[[0-9;]*m/g,'').split(/\r?\n/)
+      .filter(line=>line.trim()&&!/^\s*at\s/.test(line));
+    const cause=lines.findIndex(line=>/ENOENT|cannot find|failed to resolve|could not resolve|syntaxerror|error:/i.test(line));
+    const detail=lines.slice(Math.max(0,cause-1)).join('\n').slice(0,2450);
+    throw Error(`Build failed (${result.status??result.signal}): ${detail}`);
+  }
   if(task==='next') {
     if(!(await lstat('.next/BUILD_ID')).isFile()) throw Error('Next.js build not found');
     return {built:true};
@@ -80,6 +100,6 @@ async function render({route}) {
 try {
   let text='';process.stdin.setEncoding('utf8');for await (const part of process.stdin) text+=part;
   const input=JSON.parse(text);
-  const result=input.task==='research'?await research(input):input.task==='render'?await render(input):input.task==='browser'?await browse(input):input.task==='catalog'?{installed}:await compile(input);
+  const result=input.task==='image'?await image(input):input.task==='research'?await research(input):input.task==='render'?await render(input):input.task==='browser'?await browse(input):input.task==='catalog'?{installed}:await compile(input);
   process.stdout.write(JSON.stringify(result));
 } catch(error) {process.stderr.write(String(error.message).slice(-2600));process.exitCode=1;}

@@ -1,0 +1,11 @@
+{
+  "name":"hws-site-builder-isolated-test",
+  "main":"./fixture.mjs",
+  "compatibility_date":"2026-12-01",
+  "compatibility_flags":["nodejs_compat"],
+  "workers_dev":false,"preview_urls":false,
+  "d1_databases":[{"binding":"TEST_MESSAGES","database_name":"hws-site-builder-memory-test","database_id":"00000000-0000-4000-8000-000000000003"}],
+  "durable_objects":{"bindings":[{"name":"SITES","class_name":"TestProject"}]},
+  "migrations":[{"tag":"v1","new_sqlite_classes":["TestProject"]}],
+  "r2_buckets":[{"binding":"PRIVATE_FILES","bucket_name":"hws-site-builder-testing"}]
+}

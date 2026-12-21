@@ -16,16 +16,19 @@ import { Brand, StudioFooter } from './studio-identity';
 import { emptyWeb, webForSend, WebSourceFields, type WebDraft } from './web-source-fields';
 import type { AgentId,AutomationAvailability } from '../site/automation';
 import {AgentPicker} from './agent-picker';
+import type {Profile} from '../site/accounts';
+import {CircleUserRound} from 'lucide-react';
 
 const sortChoices = [{ value: 'recent', label: 'Récents' }, { value: 'name', label: 'Nom A–Z' }];
 type View = 'projects' | 'published' | 'archived' | 'offer';
 const initialView = (): View => new Map<string, View>([['offre','offer'], ['publications','published'], ['archives','archived']]).get(new URLSearchParams(location.search).get('vue') ?? '') ?? 'projects';
 
-export default function Dashboard() {
+export default function Dashboard({profile}:{profile?:Profile}) {
+  const owner=!profile||profile.role==='owner';
   const [projects, setProjects] = useState<ProjectCard[]>();
-  const [view, setView] = useState<View>(initialView);
+  const [view, setView] = useState<View>(()=>!owner&&initialView()==='offer'?'projects':initialView());
   const [commerce, setCommerce] = useState<CommerceSummary>();
-  const reloadCommerce = useCallback(async () => { try { setCommerce(await commerceApi.summary()); } catch { /* retry in the offer view */ } }, []);
+  const reloadCommerce = useCallback(async () => { if(!owner)return;try { setCommerce(await commerceApi.summary()); } catch { /* retry in the offer view */ } }, [owner]);
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState('recent');
   const [dialog, setDialog] = useState<'create' | 'help' | ProjectCard | null>(null);
@@ -115,7 +118,7 @@ export default function Dashboard() {
     .sort((a, b) => sort === 'name' ? projectName(a).localeCompare(projectName(b), 'fr') : projectDate(b).localeCompare(projectDate(a)));
   const titles = { projects: 'Sites web', published: 'Publications', archived: 'Archives', offer: 'Offre et crédits' };
   const limited = commerce && commerce.status !== 'development' && (!commerce.canEdit || commerce.projects >= commerce.limit);
-  const canCreate = !!projects && !limited;
+  const canCreate = !!projects && !limited && profile?.role!=='viewer'&&!profile?.projectId;
   const hasBuildModel = catalog?.models.some(item => item.available && item.build !== false);
   const commands = [
     ...(canCreate ? [{ id: 'create', label: 'Créer un site', detail: 'Nouveau projet', run: () => openCreate() }] : []),
@@ -127,23 +130,24 @@ export default function Dashboard() {
     <aside className="dashboard-rail">
       <Brand/>
       <nav className="dashboard-nav" aria-label="Espace de travail">
-        {([['projects', LayoutGrid, 'Sites web'], ['published', Globe2, 'Publications'], ['archived', Archive, 'Archives'], ['offer', Wallet, 'Offre et crédits']] as const).map(([key, Icon, name]) => <button key={key} type="button" aria-current={view === key ? 'page' : undefined} onClick={() => switchView(key)}><Icon size={17}/><span>{name}</span></button>)}
+        {([['projects', LayoutGrid, 'Sites web'], ['published', Globe2, 'Publications'], ['archived', Archive, 'Archives'], ['offer', Wallet, 'Offre et crédits']] as const).filter(([key])=>owner||key!=='offer').map(([key, Icon, name]) => <button key={key} type="button" aria-current={view === key ? 'page' : undefined} onClick={() => switchView(key)}><Icon size={17}/><span>{name}</span></button>)}
       </nav>
       <button className="rail-help" type="button" onClick={() => setDialog('help')}><CircleHelp size={17}/> Aide et prise en main</button>
     </aside>
     <div className="dashboard-main">
       <header className="dashboard-header">
         <div className="breadcrumb"><span>Espace de travail</span><span aria-hidden="true">/</span><strong>{titles[view]}</strong></div>
-        <div className="dashboard-controls"><span className="env-indicator"><i/> {['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname) ? 'Espace local' : 'HWS Studio'}</span><CommandPalette actions={commands} suspended={!!dialog}/><AppearanceControl/></div>
+        <div className="dashboard-controls">{profile?<a href="/?vue=compte" className="icon-button" aria-label="Mon compte" title="Mon compte"><CircleUserRound size={20}/></a>:<span className="env-indicator"><i/> {['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname) ? 'Espace local' : 'HWS Studio'}</span>}<CommandPalette actions={commands} suspended={!!dialog}/><AppearanceControl/></div>
       </header>
       <main id="dashboard-content" className="dashboard-content" tabIndex={-1}>
-        {view === 'projects' && !active.length && !loadError && projects ? <Launchpad create={openCreate} disabled={!canCreate}/> : <div className="dashboard-heading">
+        {profile&&!owner&&<p role="status">Espace partagé · {profile.role==='viewer'?'Lecture seule':'Édition'}</p>}
+        {view === 'projects' && !active.length && !loadError && projects && owner ? <Launchpad create={openCreate} disabled={!canCreate}/> : <div className="dashboard-heading">
           <div><h1>{titles[view]}</h1>
             <p>{view === 'projects' ? 'Retrouvez vos brouillons et vos sites en ligne.' : view === 'offer' ? 'Gérez l’hébergement de vos sites et suivez le solde de votre espace.' : view === 'published' ? 'Consultez les versions en ligne ou reprenez leur brouillon dans le Studio.' : 'Retrouvez les projets archivés. Vous pouvez les restaurer à tout moment.'}</p></div>
           {view !== 'offer' && <button type="button" className="button primary" onClick={() => openCreate()} disabled={!canCreate}><Plus size={18}/> Créer un site</button>}
         </div>}
         {note && <p className="dashboard-note" role="status">{note}</p>}
-        {view !== 'offer' && commerce?.status === 'trial' && <p className="commerce-limit small muted">Essai · {commerce.projects}/{commerce.limit} site · aperçu privé uniquement <a href="/?vue=offre">Voir l’offre et les crédits</a></p>}
+        {view !== 'offer' && commerce?.status === 'trial' && <p className="commerce-limit small muted">Essai · {commerce.projects}/{commerce.limit} {commerce.limit === 1 ? 'site' : 'sites'} · aperçu privé uniquement <a href="/?vue=offre">Voir l’offre et les crédits</a></p>}
         {view === 'offer' ? <OfferView access={commerce} reload={reloadCommerce}/> : <section id="mes-projets" className="project-list" aria-labelledby="projects-title">
           <div className="list-head"><h2 id="projects-title">{view === 'projects' ? 'Mes projets' : titles[view]} {projects && <small>{search.trim() ? `${filtered.length}/${selected.length}` : selected.length}</small>}</h2>
             <div className="list-tools"><div className="search-field"><Search size={16}/><input aria-label="Rechercher un site" ref={searchInput} value={search} onChange={event => setSearch(event.target.value)} placeholder="Rechercher…"/>
@@ -151,7 +155,7 @@ export default function Dashboard() {
               <StudioSelect label="Trier les sites" icon={<ListFilter size={15}/>} value={sort} choices={sortChoices} onChange={setSort}/></div></div>
           {loadError ? <div className="list-empty"><p role="alert">{loadError}</p><button className="button secondary" type="button" onClick={() => void reload()}>Réessayer</button></div>
           : !projects ? <div className="list-empty" role="status">Chargement des sites…</div>
-          : filtered.length ? <ul className="project-cards" role="list">{filtered.map(project => <SiteCard key={project.id} project={project} manage={() => { setActionError(''); setDialog(project); }}/>)}</ul>
+          : filtered.length ? <ul className="project-cards" role="list">{filtered.map(project => <SiteCard key={project.id} project={project} manage={owner?() => { setActionError(''); setDialog(project); }:undefined}/>)}</ul>
           : <div className="list-empty"><span className="empty-icon"><LayoutGrid size={23}/></span>
             <h3>{search.trim() ? 'Aucun résultat' : view === 'projects' ? 'Aucun site actif' : view === 'published' ? 'Aucun site en ligne' : 'Aucun projet archivé'}</h3>
             <p>{search.trim() ? 'Essayez un autre nom.' : view === 'projects' ? 'Créez votre premier site pour ouvrir l’éditeur visuel.' : view === 'published' ? 'Les sites apparaissent ici après une publication réussie.' : 'Les sites que vous archivez apparaîtront ici.'}</p>
@@ -175,7 +179,9 @@ export default function Dashboard() {
         <label className="form-label">Prompt complet<textarea value={prompt} rows={7} minLength={minimum} maxLength={maximum} required disabled={busy} onChange={event => { setPrompt(event.target.value); if (webDraft.mode === 'link') setWebDraft(emptyWeb); }} placeholder="Décrivez le public, les pages, le style et le résultat que vous souhaitez."/></label>
         {legacy && <WebSourceFields prompt={prompt} value={webDraft} available={webReady} disabled={busy} change={next => { setWebDraft(next); setActionError(''); }}/>}
         <p className="generation-prompt-hint"><span>{legacy ? 'Le build commencera dans le Studio.' : 'La consigne est transmise telle quelle au modèle choisi.'}</span><span>{prompt.length.toLocaleString('fr-FR')} / {maximum.toLocaleString('fr-FR')}</span></p>
-        {automation?.mode === 'automation' && automation.capabilities?.maxSteps && <p className="small muted">AI Builder · Jusqu’à {automation.capabilities.maxSteps} appels facturables pour cette consigne. Pas de publication automatique.</p>}
+        {automation?.mode==='automation'&&automation.capabilities?.generationMode==='provider'&&<p className="small muted">{automation.capabilities.models.find(m=>m.id===model)?.localTest
+          ? 'Essai local gratuit · Texte et code, sans analyse des images.'
+          : <>{automation.capabilities.models.find(m=>m.id===model)?.vision?'Les captures du site et des références peuvent être transmises au modèle sélectionné. ':''}Aucun plafond HWS. Les appels peuvent être facturés selon les conditions et limites de l’API du modèle.</>}</p>}
         {actionError && <p className="inline-error" role="alert">{actionError}</p>}
         <button className="button primary" type="submit" disabled={busy || !model || !!webIssue || prompt.trim().length < minimum}>{busy ? 'Ouverture…' : legacy ? 'Démarrer la génération' : 'Démarrer l’agent'}<ArrowRight size={16}/></button>
       </form>

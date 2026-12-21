@@ -19,8 +19,19 @@ const tool=(name,args)=>({type:'function',id:randomUUID(),function:{name,argumen
 const write=(path,content)=>tool('write_file',{path,content});
 function fixture(kit) {
   return async (action,input)=>{
-    if(action==='models')return [{id:model,label:'Recette isolée',provider:'Test'}];
-    if(input.messages.at(-1).role==='tool')return {content:'Fin du scénario de recette.'};
+    if(action==='models')return [{id:model,label:'Recette isolée',provider:'Test',vision:true}];
+    if(input.messages.at(-1).role==='tool') {
+      if(input.captures?.length) {
+        const {revision}=input.captures[0];
+        const pair=input.captures.filter(c=>c.source==='preview');
+        const journey=input.captures.find(c=>c.source==='journey');
+        const report=JSON.parse(input.messages.at(-1).content);
+        if(pair.some(c=>!c.jpeg.startsWith('/9j/'))||!pair.some(c=>c.width===390)||!pair.some(c=>c.width===1440)||
+          !journey||journey.revision!==revision||!report.layout?.landmarks.length)throw Error('Preuves incomplètes');
+        return {tool_calls:[tool('review_project',{revision,checks:[{requirement:'Parcours',status:'verified',evidence:'Deux largeurs et interaction au toucher'}]})]};
+      }
+      return {content:'Fin du scénario de recette.'};
+    }
     const text=input.messages.at(-1).content;
     if(text==='SSR') return {tool_calls:[
       write('package.json',JSON.stringify({private:true,scripts:{build:'next build --webpack'},dependencies:{next:kit.installed.next,react:kit.installed.react,'react-dom':kit.installed['react-dom']}})),
@@ -30,8 +41,8 @@ function fixture(kit) {
       write('app/Button.jsx',`'use client'; import React from 'react'; export default function Button(){const [open,set]=React.useState(false);const [ready,setReady]=React.useState(false);React.useEffect(()=>setReady(true),[]);return <button disabled={!ready} id="toggle" onClick={()=>set(true)}>{open?'Réussi':'Tester SSR'}</button>}`),
       tool('start_next',{}),tool('browser_session',{route:'/',width:390,actions:[{action:'click',selector:'#toggle',value:''}]})]};
     const pkg={private:true,dependencies:{react:kit.installed.react,'react-dom':kit.installed['react-dom'],vite:kit.installed.vite},scripts:{build:'vite build'}};
-    const html=`<!doctype html><html lang="fr"><head><title>${text}</title><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="app"></div><script type="module" src="/main.jsx"></script></body></html>`;
-    const component=`import React from 'react'; import {createRoot} from 'react-dom/client'; function App(){const [seen,set]=React.useState(false);return <main><h1>${text}</h1><button id="toggle" onClick={()=>set(true)}>Tester</button>{seen&&<p id="result">Action réussie</p>}</main>} createRoot(document.querySelector('#app')).render(<App/>);`;
+    const html=`<!doctype html><html lang="fr"><head><title>${text}</title><meta name="viewport" content="width=device-width,initial-scale=1"></head><body>${text==='Gamma'?'<img src="/images/visuel.webp" alt="Test local">':''}<div id="app"></div><script type="module" src="/main.jsx"></script></body></html>`;
+    const component=`import React from 'react'; import {createRoot} from 'react-dom/client'; function App(){const [seen,set]=React.useState(false);return <main><h1>${text}</h1>${text==='Gamma'?'<img src="/images/visuel.webp" alt="Image React"/>':''}<button id="toggle" onClick={()=>set(true)}>Tester</button>{seen&&<p id="result">Action réussie</p>}</main>} createRoot(document.querySelector('#app')).render(<App/>);`;
     return {tool_calls:[write('package.json',JSON.stringify(pkg)),write('index.html',html),write('main.jsx',text==='Broken'?'invalid syntax }':component),
       tool('build_project',{directory:'dist'}),...(text==='Broken'?[]:[tool('browser_session',{width:390,route:'/',actions:[{action:'click',selector:'#toggle',value:''},{action:'visible',selector:'#result',value:''}]})])]};
   };
@@ -65,14 +76,18 @@ test('Studio → service → Docker → Chromium → transfert R2 → deux espac
     const state=async p=>(await api(p.page,p.base)).json();
     const hosting=async p=>(await api(p.page,p.base+'/hosting')).json();
     const decide=(p,action,rid,generation)=>api(p.page,p.base+'/hosting',{action,rid,generation});
-    async function approve(p,broken=false,ssr=false) {
-      const btn=p.page.getByRole('button',{name:'Autoriser une fois'});
-      await btn.click();
+    async function awaitBuild(p,broken=false,ssr=false) {
       for(let n=0;n<300;n++) {
         const snapshot=await state(p);
+        assert.deepEqual(snapshot.permissions,[]);
+        assert.ok(!JSON.stringify(snapshot).includes('base64,'));
+        assert.notEqual(snapshot.state,'failed');
         if(snapshot.state==='idle') {
           assert.equal(snapshot.build?.phase,broken?'failed':'ready',JSON.stringify(snapshot.build));
-          if(!broken) assert.equal(snapshot.inspection?.actions,ssr?1:2,JSON.stringify(snapshot.steps));
+          if(!broken) {
+            assert.equal(snapshot.inspection?.actions,ssr?1:2,JSON.stringify(snapshot.steps));
+            assert.equal(snapshot.review?.decision,'verified');assert.equal(snapshot.review.revision,snapshot.revision);
+          } else assert.notEqual(snapshot.review?.decision,'verified');
           return snapshot.selected;
         }
         await new Promise(r=>setTimeout(r,250));
@@ -80,11 +95,11 @@ test('Studio → service → Docker → Chromium → transfert R2 → deux espac
       throw Error('Build timed out');
     }
     async function send(p,prompt) {
-      const result=await api(p.page,p.base+'/prompts',{model,prompt,requestId:randomUUID()});
+      const result=await api(p.page,p.base+'/prompts',{model,prompt,expectedTurn:(await state(p)).turn,requestId:randomUUID()});
       assert.equal(result.status(),202);
     }
     const a=await create('Alpha',1365);
-    const first=await approve(a);
+    const first=await awaitBuild(a);
     if(process.env.HWS_WEBKIT_CHECK==='1') {
       const safari=await webkit.launch();
       try {
@@ -121,7 +136,7 @@ test('Studio → service → Docker → Chromium → transfert R2 → deux espac
     assert.equal((await api(b.page,a.base+'/hosting')).status(),404);
     assert.equal((await api(b.page,a.base+`/proofs/${first}/390`)).status(),404);
     assert.equal((await decide(b,'publish',first,0)).status(),422);
-    const other=await approve(b);
+    const other=await awaitBuild(b);
     await b.page.getByRole('button',{name:'Versions',exact:true}).tap();
     await b.page.getByText('Version de travail').waitFor();
     await b.page.getByRole('button',{name:'Capture 1440 px'}).waitFor();
@@ -135,12 +150,79 @@ test('Studio → service → Docker → Chromium → transfert R2 → deux espac
     }
     if(process.env.HWS_QA_DIR) await b.page.screenshot({path:join(process.env.HWS_QA_DIR,'versions-mobile.png'),fullPage:true});
     assert.equal(await b.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-    assert.equal((await decide(b,'publish',other,0)).status(),200);
+    const popup=b.page.waitForEvent('popup');
+    await b.page.getByRole('button',{name:'Déployer mon site'}).tap();
+    const deployed=await popup;
+    await deployed.getByRole('heading',{name:'Beta'}).waitFor({timeout:15000});
+    assert.equal(await deployed.evaluate(()=>window.opener===null),true);
+    assert.equal((await hosting(b)).current,other);
+    await deployed.close();
     const distinct=await hosting(b);assert.notEqual(distinct.url,live.url);await check(distinct.url,'Beta');
     await a.page.getByRole('button',{name:'Activité',exact:true}).click();
-    await send(a,'Gamma');const second=await approve(a);
+    const button=name=>a.page.getByRole('button',{name,exact:true});
+    const before=await state(a);
+    const edit={action:'save',revision:before.revision,path:'main.jsx',text:'interdit'};
+    assert.equal((await api(b.page,a.base+'/sources',edit)).status(),404);
+    await button('Fichiers').click();await button('main.jsx').click();
+    const code=a.page.getByRole('textbox',{name:'Code de main.jsx'});
+    await code.waitFor();assert.equal(await button('Sauvegarder').count(),0);
+    await code.click();await a.page.keyboard.press('End');await a.page.keyboard.insertText('// abandon');
+    await button('Sauvegarder').waitFor();await button('index.html').click();await button('main.jsx').click();
+    await code.waitFor();assert.equal(await button('Sauvegarder').count(),0);
+    const original=await (await api(a.page,a.base+'/file?path=main.jsx')).json();
+    assert.ok(!original.text.includes('abandon'));
+    await code.click();await a.page.keyboard.press('ControlOrMeta+a');await a.page.keyboard.insertText(original.text.replace('Alpha','Privé'));
+    await button('Sauvegarder').click();await button('Sauvegarder').waitFor({state:'detached'});
+    await button('Aperçu').click();await preview.getByRole('heading',{name:'Privé'}).waitFor({timeout:45000});
+    assert.equal((await state(a)).calls,before.calls);assert.equal((await hosting(a)).current,first);
+    assert.equal((await api(a.page,a.base+'/sources',edit)).status(),409);await check(live.url,'Alpha');
+    await button('Restaurer l’étape précédente').click();await button('Restaurer le brouillon').click();
+    await preview.getByRole('heading',{name:'Alpha'}).waitFor({timeout:45000});
+    assert.equal((await state(a)).revision,before.revision+2);assert.equal((await hosting(a)).current,first);
+    const upload=a.page.getByRole('button',{name:'Importer des images'});
+    await upload.waitFor();
+    const chooser=a.page.waitForEvent('filechooser');await upload.click();
+    const png=await a.page.screenshot({clip:{x:0,y:0,width:64,height:48}});
+    await (await chooser).setFiles({name:'visuel.png',mimeType:'image/png',buffer:png});
+    await a.page.getByText(/Ajouté au projet : public\/images\/visuel.webp/).waitFor();
+    const imagePath='/image?path=public%2Fimages%2Fvisuel.webp';
+    const saved=await api(a.page,a.base+imagePath);assert.equal(saved.status(),200);assert.equal(saved.headers()['content-type'],'image/webp');
+    assert.equal((await api(b.page,a.base+imagePath)).status(),404);
+    assert.equal((await a.page.request.post(origin+a.base+imagePath,{headers:{origin,'content-type':'image/png'},data:png})).status(),409);
+    await a.page.getByRole('button',{name:'Fichiers',exact:true}).click();
+    for(const name of ['public','images','visuel.webp'])await a.page.getByRole('button',{name,exact:true}).click();
+    await a.page.getByRole('img',{name:'public/images/visuel.webp'}).evaluate(img=>img.decode());
+    await a.page.getByRole('button',{name:'Activité',exact:true}).click();
+    const beforeBuild=await state(a);assert.equal(beforeBuild.imagesAdded,true);
+    await a.page.getByRole('button',{name:'Recompiler sans appel IA'}).click();
+    await a.page.getByLabel('Dossier de sortie').fill('dist');
+    await a.page.getByRole('button',{name:'Autoriser cette compilation'}).click();
+    await button('Journal').click();
+    await a.page.getByText('Aperçu compilé · contrôles techniques effectués',{exact:true}).last().waitFor();
+    for(let n=0;n<100&&(await state(a)).selected===beforeBuild.selected;n++)await new Promise(r=>setTimeout(r,200));
+    const afterBuild=await state(a);assert.notEqual(afterBuild.selected,beforeBuild.selected);
+    assert.equal(afterBuild.imagesAdded,false);assert.equal(afterBuild.calls,beforeBuild.calls);
+    assert.equal((await hosting(a)).current,first);
+    await send(a,'Gamma');const second=await awaitBuild(a);
+    if(process.env.HWS_WEBKIT_CHECK==='1') {
+      const safari=await webkit.launch();
+      try {
+        const ctx=await safari.newContext({storageState:await a.page.context().storageState(),viewport:{width:390,height:844},hasTouch:true,reducedMotion:'reduce'});
+        const phone=await ctx.newPage();phone.setDefaultTimeout(12000);
+        await phone.goto(a.page.url());
+        await phone.getByRole('button',{name:'Aperçu',exact:true}).tap();
+        const frame=phone.frameLocator('iframe[title="Aperçu isolé du projet"]');
+        for(const label of ['Test local','Image React']) {
+          assert.equal(await frame.getByAltText(label).evaluate(async img=>{await img.decode();return img.naturalWidth;}),64);
+        }
+        await frame.locator('#toggle').tap();await frame.locator('#result').waitFor();
+      } finally {await safari.close();}
+    }
+    const loaded=site.waitForResponse(response=>new URL(response.url()).pathname==='/images/visuel.webp');
     assert.equal((await decide(a,'publish',second,1)).status(),200);await check(live.url,'Gamma');
-    await send(a,'Broken');assert.equal(await approve(a,true),second);
+    assert.equal(await site.getByAltText('Test local').evaluate(async img=>{await img.decode();return img.naturalWidth;}),64);
+    assert.ok((await loaded.then(response=>response.body())).equals(await saved.body()));
+    await send(a,'Broken');assert.equal(await awaitBuild(a,true),second);
     assert.equal((await decide(a,'publish',second,2)).status(),422);await check(live.url,'Gamma');
     assert.equal((await decide(a,'rollback',first,2)).status(),200);await check(live.url,'Alpha');
     assert.equal((await decide(a,'offline',first,3)).status(),200);
@@ -148,7 +230,7 @@ test('Studio → service → Docker → Chromium → transfert R2 → deux espac
     const c=await create('SSR',1365);
     c.page.on('pageerror',e=>console.log('SSR page error',e.message.slice(0,150)));
     c.page.on('response',r=>{if(r.status()>=400)console.log('SSR status',r.status(),new URL(r.url()).pathname);});
-    await approve(c,false,true);
+    await awaitBuild(c,false,true);
     await c.page.getByRole('button',{name:'Arrêter le serveur'}).waitFor();
     const frame=c.page.frameLocator('iframe[title="Aperçu isolé du projet"]');
     await frame.getByRole('button',{name:'Tester SSR'}).click();await frame.getByText('Réussi').waitFor();

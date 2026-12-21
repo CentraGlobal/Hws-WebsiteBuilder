@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { ArrowLeft, ArrowUp, ArrowUpRight, Braces, Eye, FileText, Folder, History, RefreshCw, Sparkles, Square, Terminal, Wrench } from 'lucide-react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {AgentDeploy} from './agent-deploy';
+import {Undo2,Code2,ChevronRight,Paperclip,RotateCcw,Info} from 'lucide-react';
+import { ArrowLeft, ArrowUp, ArrowUpRight, Braces, Eye, FileText, Folder, History, RefreshCw, Sparkles, Square, Terminal } from 'lucide-react';
 import type { AutomationFile, AutomationTree, RuntimeCapabilities } from '../site/automation';
 import type { Catalog } from '../site/assistant';
-import { ApiError, automationApi, projectApi, projectsApi } from './api';
+import { ApiError, automationApi, projectApi, projectsApi, draftScope } from './api';
 import { HistoricalConversations } from './historical-conversations';
 import {AgentReleases} from './agent-releases';
 import {AgentPicker} from './agent-picker';
@@ -14,19 +16,35 @@ import { Brand, StudioFooter } from './studio-identity';
 import './agent-studio.css';
 
 type Api = ReturnType<typeof automationApi>;
+const AgentCode=lazy(()=>import('./agent-code'));
 type Snapshot = Awaited<ReturnType<Api['snapshot']>>;
-const tabs = [['activity', 'Activité', Terminal], ['code', 'Fichiers', Braces], ['preview', 'Aperçu', Eye], ['tools', 'Outils', Wrench],['hosting','Versions',History]] as const;
-const runLabel = { idle: 'Session disponible', queued: 'Consigne transmise', running: 'Agent en cours', failed: 'Exécution interrompue' } as const;
+const tabs = [['activity', 'Activité', Terminal], ['code', 'Fichiers', Braces], ['preview', 'Aperçu', Eye], ['hosting','Versions',History]] as const;
+const runLabel = { idle: 'Session disponible', queued: 'Consigne transmise', running: 'Agent en cours', paused: 'Agent en pause', failed: 'Exécution interrompue' } as const;
 const toolLabel = { pending: 'En attente', running: 'En cours', completed: 'Terminé', error: 'Échec' } as const;
-const connectionLabel = { declared: 'Déclaré par le runtime', connected: 'Connecté', unavailable: 'Non connecté' } as const;
+const reviewLabel={verified:'Revue effectuée par le modèle',fix:'Corrections identifiées',missing_input:'Informations à compléter',incomplete:'Revue incomplète · résultat non validé'};
+const pauseText={
+  quota:'Quota du modèle atteint. Réessayez dès que votre crédit est disponible.',
+  access:'Le projet ou l’abonnement n’est plus actif.',
+  stalled:'L’agent a répété la même opération sans avancer. Précisez la correction souhaitée.',
+  provider:'Le modèle reçoit trop de demandes. Réessayez dans un instant.',
+  timeout:'Le délai de la tentative précédente a expiré. Vous pouvez reprendre le travail enregistré.',
+  first_response_timeout:'HWS n’a reçu aucun début de réponse du modèle en trois minutes.',
+  stream_idle:'Le modèle a cessé de transmettre des données pendant deux minutes. La réponse partielle a été écartée.',
+  upstream_timeout:'Le modèle n’a pas répondu à temps. Vos fichiers sont conservés.',
+  runner_timeout:'Le service local de génération ne répond plus.',
+  stream_interrupted:'La transmission du modèle a été interrompue. Aucune opération partielle n’a été exécutée.',
+  runner_interrupted:'La liaison avec le service local a été interrompue.',
+  catalog_timeout:'Le catalogue des modèles n’a pas répondu à temps.',
+};
 const errorText = (value: unknown) => value instanceof Error ? value.message : 'Impossible de joindre l’espace de travail.';
 
-export default function AgentStudio({ projectId, name, historical = false, previewFirst = false, compact = false, visible = true, locked = false }: {
-  projectId: string; name?: string; historical?: boolean; previewFirst?: boolean; compact?: boolean; visible?: boolean; locked?: boolean;
+export default function AgentStudio({ projectId, name, historical = false, previewFirst = false, compact = false, visible = true, locked = false,canDeploy=true }: {
+  projectId: string; name?: string; historical?: boolean; previewFirst?: boolean; compact?: boolean; visible?: boolean; locked?: boolean;canDeploy?:boolean;
 }) {
   const api = useMemo(() => automationApi(projectId), [projectId]);
   const legacy = useMemo(() => projectApi(projectId),[projectId]);
   const [archives,setArchives] = useState(false);
+  const [historyOpen,setHistoryOpen]=useState(false);
   const [starting,setStarting] = useState(false);
   const [submitted,setSubmitted] = useState(false);
   const [mobile,setMobile]=useState(false);
@@ -40,28 +58,46 @@ export default function AgentStudio({ projectId, name, historical = false, previ
   const [actionError, setActionError] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [dirty,setDirty]=useState(false);
+  const [restore,setRestore]=useState<number>();
+  const [showTools,setShowTools]=useState(false);
+  const [deliveryKey,setDeliveryKey]=useState(0);
   const [model, setModel] = useState('');
   const [agentChoice,chooseAgent]=useState<AgentId>();
-  const draftKey = `hws-runtime-draft:${projectId}`;
+  const draftKey = `hws-runtime-draft:${draftScope()}${projectId}`;
   const [prompt, setPrompt] = useState(() => {
-    try { return localStorage.getItem(draftKey)?.slice(0, 24_000) ?? ''; } catch { return ''; }
+    try {
+      const previous=sessionStorage.getItem(draftKey)??localStorage.getItem(draftKey)??'';
+      return previous.slice(0,24000);
+    } catch { return ''; }
   });
   const actionLock = useRef(false);
-  const requestKey = useRef<{ id: string; key: string }>(undefined);
+  const promptInput = useRef<HTMLTextAreaElement>(null);
+  const uploadInput=useRef<HTMLInputElement>(null);
+  const [uploadStatus,setUploadStatus]=useState('');
+  const requestKey = useRef<{ id: string; key: string; turn?:number }>(undefined);
+  const retryKey=useRef<{requestId:string;expectedTurn:number;revision:number}>(undefined);
+  const [retriedTurn,setRetriedTurn]=useState<number>();
+  const log=useRef<HTMLOListElement>(null);
+  const followLog=useRef(true);
+  useEffect(()=>{
+    const list=log.current;
+    if(list&&followLog.current)list.scrollTop=list.scrollHeight;
+  },[snapshot?.steps.at(-1)?.id,showTools,tab,snapshot?.state,!!capabilities]);
   const active = snapshot?.state === 'queued' || snapshot?.state === 'running';
 
   useEffect(() => {
     if (!visible || starting) return;
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof setTimeout>,failures=0;
     async function poll() {
-      let delay = 3000;
+      let delay = 8000+Math.floor(Math.random()*1500);
       try {
-        if (document.visibilityState === 'hidden' && snapshot) { delay = 6500; return; }
+        if (document.visibilityState === 'hidden' && snapshot) { delay = 0; return; }
         const next = await api.snapshot(controller.signal);
         if (controller.signal.aborted) return;
-        setSnapshot(next); setSyncError(undefined);
-        if (next.state === 'running' || next.state === 'queued') delay = 1050;
+        failures=0;setSnapshot(next); setSyncError(undefined);
+        if (next.state === 'running' || next.state === 'queued') delay = 1200+Math.floor(Math.random()*300);
       } catch (error) { if (!controller.signal.aborted) {
         if ((historical || compact) && !snapshot && error instanceof ApiError && error.status===404) {
           const status=await projectsApi.automation(controller.signal).catch(()=>null);
@@ -71,13 +107,23 @@ export default function AgentStudio({ projectId, name, historical = false, previ
           }
         }
         setSyncError({ message: errorText(error), status: error instanceof ApiError ? error.status : undefined });
-        delay = 0;
+        if(error instanceof ApiError&&[401,403,404,423].includes(error.status)) {
+          setSnapshot(undefined);setHistoryOpen(false);delay=0;
+        } else delay=Math.min(30000,1000*2**Math.min(5,failures++))+Math.floor(Math.random()*750);
       } }
       finally { if (!controller.signal.aborted && delay) timer = setTimeout(poll, delay); }
     }
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
   }, [api, refresh, visible, starting, historical, compact, !!snapshot]);
+
+  useEffect(()=>{
+    const refreshTab=()=>{if(document.visibilityState==='visible'&&!busy){setStarting(false);setRefresh(n=>n+1);}};
+    const channel=typeof BroadcastChannel!=='undefined'?new BroadcastChannel(`hws-site:${projectId}`):undefined;
+    channel?.addEventListener('message',refreshTab);
+    document.addEventListener('visibilitychange',refreshTab);
+    return ()=>{channel?.close();document.removeEventListener('visibilitychange',refreshTab);};
+  },[projectId,busy]);
 
   const connected = !!snapshot && !syncError;
   useEffect(() => {
@@ -96,7 +142,13 @@ export default function AgentStudio({ projectId, name, historical = false, previ
   const canSend = agentReady && (connected || starting) && !active && !busy && !locked && !catalogError && !!prompt.trim() && !!catalog?.models.some(m => m.id === chosen);
   function editPrompt(value: string) {
     setPrompt(value);
-    try { if (value) localStorage.setItem(draftKey, value); else localStorage.removeItem(draftKey); } catch { /* optional local draft */ }
+    try {sessionStorage.setItem(draftKey,value);} catch { /* keep in memory */ }
+  }
+  const previewRevision=snapshot?.server?.revision??snapshot?.versions?.find(version=>version.rid===snapshot.selected)?.revision;
+  function preparePrompt(value?:string) {
+    if (!value || prompt || busy || locked || active) return;
+    editPrompt(value);
+    promptInput.current?.focus();
   }
   async function execute(action: () => Promise<unknown>) {
     if (actionLock.current) return;
@@ -110,31 +162,80 @@ export default function AgentStudio({ projectId, name, historical = false, previ
     if (!canSend) return;
     const input={model:chosen,prompt,...(capabilities?.agents?{agent}:{})};
     const key = JSON.stringify(input);
-    if (requestKey.current?.key !== key) requestKey.current = {id:crypto.randomUUID(),key};
-    const requestId = requestKey.current.id;
+    if (requestKey.current?.key !== key) requestKey.current = {id:crypto.randomUUID(),key,turn:starting?undefined:snapshot?.turn};
+    const {id:requestId,turn:expectedTurn}=requestKey.current;
     void execute(async () => {
-      await (starting ? api.start : api.send)({ requestId, ...input });
+      try {await (starting ? api.start : api.send)({ requestId, ...input,expectedTurn });}
+      catch(error) {
+        if(error instanceof ApiError&&error.status===409) {
+          requestKey.current=undefined;setStarting(false);
+          throw new Error('Cette conversation a évolué dans un autre onglet. Votre texte est conservé. Relisez les derniers messages avant de renvoyer.');
+        }
+        throw error;
+      }
       setStarting(false);setSubmitted(true);
       editPrompt(''); requestKey.current = undefined;
+      if(typeof BroadcastChannel!=='undefined') {
+        const channel=new BroadcastChannel(`hws-site:${projectId}`);channel.postMessage('refresh');channel.close();
+      }
     });
   }
 
   const refreshConnection = () => { setStarting(false);setRefresh(value => value + 1); };
+  const frozen=locked||busy||active||!connected||agent==='plan'||snapshot?.agent==='plan';
+  function sourcesUpdated() {
+    refreshConnection();
+    if(typeof BroadcastChannel!=='undefined') {
+      const channel=new BroadcastChannel(`hws-site:${projectId}`);channel.postMessage('refresh');channel.close();
+    }
+  }
+  function retryLast() {
+    if(!snapshot?.canRetry||snapshot.turn===undefined||snapshot.revision===undefined||retriedTurn===snapshot.turn||busy||locked||!connected)return;
+    const {turn:expectedTurn,revision}=snapshot;
+    if(retryKey.current?.expectedTurn!==expectedTurn||retryKey.current.revision!==revision)
+      retryKey.current={requestId:crypto.randomUUID(),expectedTurn,revision};
+    const input=retryKey.current;
+    void execute(async()=>{
+      await api.retry(input);
+      setRetriedTurn(expectedTurn);followLog.current=true;sourcesUpdated();
+    });
+  }
   const composer = <form className="agent-workbench-compose" aria-label="Envoyer une consigne à l’agent" onSubmit={send}>
-    <AgentPicker available={capabilities?.agents} value={agent} change={chooseAgent} disabled={busy||locked||active||!!syncError}/>
     {!agentReady && capabilities && <p role="alert">Agent indisponible. Choisissez un autre profil.</p>}
     {agent==='plan'&&<p className="small muted">Lecture seule · aucune écriture ni compilation.</p>}
-    <label className="form-label">Votre consigne<textarea rows={3} maxLength={24000} value={prompt} disabled={busy || locked} onChange={event => editPrompt(event.target.value)} placeholder="Décris la tâche à confier à l’agent, liens compris." onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key==='Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }}/></label>
-    <div>{connected || starting ? <ModelPicker catalog={catalog} value={chosen} onChange={setModel} disabled={busy || locked || active || !!catalogError} placeholder="Choisir le modèle IA"/>
-      : <span className="small muted">Aucun modèle de ce projet n’est connecté.</span>}
-      <button type="submit" className="button primary" disabled={!canSend}><ArrowUp size={17}/> Envoyer</button></div>
+    {uploadStatus&&<p className="small" role="status">{uploadStatus}</p>}
+    <textarea aria-label="Votre consigne" ref={promptInput} rows={2} maxLength={24000} value={prompt} disabled={busy || locked} onChange={event => editPrompt(event.target.value)} placeholder={agent==='plan'?'Que souhaitez-vous analyser ?':'Que souhaitez-vous modifier ?'} onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key==='Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }}/>
+    <div className="agent-toolbar" data-agent={agent}>
+    {snapshot&&agent!=='plan'&&snapshot.agent!=='plan'&&capabilities?.tools.some(t=>['upload_image','import_image'].includes(t.id)&&t.state!=='unavailable')&&<>
+      <input hidden type="file" multiple accept="image/jpeg,image/png,image/webp" aria-label="Images du projet" ref={uploadInput} onChange={event=>{
+        const selection=Array.from(event.target.files??[]);event.target.value='';
+        if(!selection.length)return;
+        void execute(async()=>{
+          const paths:string[]=[];
+          try {
+            for(const file of selection) {
+              const stem=file.name.replace(/\.[^.]*$/,'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-zA-Z0-9_-]+/g,'-').slice(0,100)||'photo';
+              const path=`public/images/${stem}.webp`;
+              setUploadStatus(`Import ${paths.length+1} / ${selection.length}…`);
+              if(file.size>4000000)throw new Error('Choisissez un fichier de 4 Mo maximum.');
+              await api.uploadImage(path,file);paths.push(path);
+            }
+          } finally {setUploadStatus(paths.length?`Ajouté au projet : ${paths.join(', ')}`:'');}
+        });
+      }}/>
+      <button className="icon-button attach-images" type="button" aria-label="Importer des images" title="Joindre des images · JPEG, PNG ou WebP · 4 Mo par fichier" disabled={busy||locked||active||!!syncError} onClick={()=>uploadInput.current?.click()}><Paperclip size={19}/></button>
+    </>}
+    <AgentPicker available={capabilities?.agents} value={agent} change={chooseAgent} disabled={busy||locked||active||!!syncError}/>
+    {connected || starting ? <ModelPicker catalog={catalog} value={chosen} onChange={setModel} disabled={busy || locked || active || !!catalogError} placeholder="Modèle IA"/>
+      : <span className="small muted">Hors connexion</span>}
+      <button type="submit" aria-label="Envoyer" title="Envoyer (⌘ ou Ctrl + Entrée)" className="send-prompt" disabled={!canSend}><ArrowUp size={20}/></button></div>
     {catalogError && <p className="small muted">Catalogue du projet : {catalogError}</p>}
-    {capabilities?.maxSteps && <p className="small muted">Jusqu’à {capabilities.maxSteps} appels facturables par envoi. Aucune publication automatique.</p>}
   </form>;
   const navigation = <nav aria-label={compact ? 'Vues du terminal' : 'Vues du workspace'} className="agent-workbench-nav">{tabs.map(([key,label,Icon]) => <button key={key} type="button" aria-pressed={tab===key} onClick={() => setTab(key)}><Icon size={17}/>{label}</button>)}</nav>;
   const content = <div className="builder-layout" data-tab={tab}>
     <section className="builder-conversation" aria-label={compact ? 'Session IA' : 'Terminal de l’agent'}>
-      {!compact && <div className="builder-caption"><Sparkles size={17}/> AI Builder</div>}
+      {!compact && <div className="builder-caption"><Sparkles size={17}/> AI Builder
+        <button type="button" className="icon-button toggle-journal" title="Journal technique" aria-label="Journal" aria-pressed={showTools} onClick={()=>setShowTools(value=>!value)}><Terminal size={18}/></button></div>}
       {syncError && <div className="agent-connection-state" role="status">
         <strong>{syncError.status === 404 ? 'Aucune session reliée à ce projet' : 'Service d’agents indisponible'}</strong>
         <p>{syncError.status === 404 && (compact || historical) ? 'Le service répond, mais aucune session n’est reliée à ce projet. Le brouillon n’est pas importé automatiquement.' : syncError.message}</p>
@@ -146,11 +247,16 @@ export default function AgentStudio({ projectId, name, historical = false, previ
         <p className="muted small">Le premier envoi démarre une session indépendante pour ce site. Ton ancien brouillon reste intact et n’est pas transmis.</p></div>}
       {!snapshot && composer}
       {snapshot && <>
-        <div className="agent-workbench-status"><span className="status-chip" data-tone={syncError || snapshot.state === 'failed' ? 'warning' : active ? 'info' : 'neutral'} role="status"><i/>{syncError ? 'Connexion interrompue' : runLabel[snapshot.state]}</span>
-          <span className="muted">{capabilities?.runtime ?? 'Service d’agents'} {capabilities?.version ?? ''}</span>{active && !syncError && <button type="button" className="button secondary" disabled={busy || locked} onClick={() => void execute(() => api.abort())}><Square size={15}/> Arrêter</button>}</div>
-        {snapshot.error && <p className="inline-error" role="alert">{snapshot.error}</p>}
-        {snapshot.build&&<div className="build-tracker" role="status" data-phase={snapshot.build.phase}><strong>R{snapshot.build.revision}</strong>{snapshot.build.detail}</div>}
-        {agent!=='plan' && snapshot.agent!=='plan' && snapshot.build?.phase==='failed' && snapshot.revision===snapshot.build.revision && snapshot.steps.some(step=>step.type==='tool' && step.tool==='build_project' && step.state==='error') && capabilities?.tools.some(t=>t.id==='build_project'&&t.state!=='unavailable') &&
+        {(active||showTools)&&<div className="agent-workbench-status"><span className="status-chip" data-tone={syncError || snapshot.state === 'failed' ? 'warning' : active ? 'info' : 'neutral'} role="status"><i/>{syncError ? 'Connexion interrompue' : runLabel[snapshot.state]}</span>
+          {showTools&&<span className="muted">{capabilities?.runtime ?? 'Service d’agents'} {capabilities?.version ?? ''}</span>}{active && !syncError && <button type="button" className="button secondary" disabled={busy || locked} onClick={() => void execute(() => api.abort(snapshot.runId))}><Square size={15}/> Arrêter</button>}</div>}
+        {showTools&&snapshot.calls!==undefined&&<p className="small muted">{active?'Génération':'Dernière génération'} · {snapshot.calls} réponse{snapshot.calls>1?'s':''} du modèle</p>}
+        {active&&!syncError&&snapshot.inference&&snapshot.inference.seconds>=5&&<p className="small muted">{snapshot.inference.receiving?'Réception de la réponse':'En attente du modèle'} · {snapshot.inference.seconds} s</p>}
+        {snapshot.error && (!snapshot.canRetry||showTools)&&<p className="inline-error" role="alert">{snapshot.error==='Réponse non conforme à la confidentialité du projet.'
+          ? 'Cette tentative a été interrompue par l’ancien contrôle. La cause exacte n’a pas été enregistrée. Aucun renvoi automatique.' : snapshot.error}</p>}
+        {snapshot.state==='failed' && !snapshot.canRetry && snapshot.retryPrompt && !prompt && <button type="button" className="button secondary agent-restore" disabled={!!syncError || busy || locked} onClick={()=>preparePrompt(snapshot.retryPrompt)}>Reprendre la consigne sans l’envoyer</button>}
+        {snapshot.build&&(showTools||snapshot.build.phase==='failed')&&<div className="build-tracker" role="status" data-phase={snapshot.build.phase}><span>{snapshot.build.detail}</span></div>}
+        {showTools&&snapshot.review&&snapshot.review.revision===snapshot.revision&&<p className="small" role="status">{reviewLabel[snapshot.review.decision]}{snapshot.review.checks>0?` · ${snapshot.review.checks} point(s)` : ''}</p>}
+        {agent!=='plan' && snapshot.agent!=='plan' && (snapshot.imagesAdded || (snapshot.build?.phase==='failed' && snapshot.revision===snapshot.build.revision && snapshot.steps.some(step=>step.type==='tool' && step.tool==='build_project' && step.state==='error'))) && capabilities?.tools.some(t=>t.id==='build_project'&&t.state!=='unavailable') &&
           <button className="button secondary" type="button" disabled={!!syncError||busy||locked||active} onClick={()=>void execute(async()=>{
             const file=await api.file('package.json');const script=JSON.parse(file.text)?.scripts?.build;
             if(typeof script!=='string'||!script.trim()||script.length>220)throw new Error('Script de compilation indisponible.');
@@ -163,34 +269,47 @@ export default function AgentStudio({ projectId, name, historical = false, previ
           <code style={{overflowWrap:'anywhere'}}>{retry.script}</code><label className="form-label">Dossier de sortie<input required maxLength={120} name="directory" placeholder="dist ou out"/></label>
           <button className="button primary" type="submit" disabled={busy||active||locked||retry.revision!==snapshot.revision}>Autoriser cette compilation</button></form></Dialog>}
         {snapshot.server&&<div className="build-tracker">Serveur privé · R{snapshot.server.revision} · jusqu’à {new Date(snapshot.server.expires).toLocaleTimeString('fr-FR')}<button type="button" className="button secondary" disabled={busy||active||locked||!!syncError} onClick={()=>void execute(api.stopServer)}>Arrêter le serveur</button></div>}
-        {snapshot.inspection&&<p className="muted small">Chromium · {snapshot.inspection.width} px · {snapshot.inspection.actions} action(s) · {snapshot.inspection.errors} erreur(s){snapshot.inspection.overflow?' · débordement horizontal':''}</p>}
+        {showTools&&snapshot.inspection&&<p className="muted small">Chromium · {snapshot.inspection.width} px · {snapshot.inspection.actions} action(s) · {snapshot.inspection.errors} erreur(s){snapshot.inspection.overflow?' · débordement horizontal':''}</p>}
         {snapshot.permissions.map(permission => <section className="agent-permission" key={permission.id} aria-label="Autorisation demandée par l’agent"><div><strong>Autoriser {permission.tool} ?</strong><p>{permission.scope.join(' · ')}</p></div>
           <button type="button" className="button secondary" disabled={locked || busy || !!syncError} onClick={() => void execute(() => api.reply(permission.id, 'reject'))}>Refuser</button>
           <button type="button" className="button primary" disabled={locked || busy || !!syncError} onClick={() => void execute(() => api.reply(permission.id, 'once'))}>Autoriser une fois</button></section>)}
         <section className="agent-workbench-pane" aria-label="Activité de l’agent">
-          <ol className="agent-workbench-log" aria-label="Historique de la session" tabIndex={0}>
-            {!snapshot.steps.length && <li className="muted">Aucune activité reçue du runtime.</li>}
-            {snapshot.steps.map(step => step.type === 'message' ? <li key={step.id} className="agent-message" data-speaker={step.speaker}><strong>{step.speaker === 'user' ? 'Vous' : 'Agent'}</strong><p>{step.text}</p></li>
+          {!!snapshot.steps.length&&<ol ref={log} onScroll={event=>{const el=event.currentTarget;followLog.current=el.scrollHeight-el.clientHeight-el.scrollTop<48;}} className="agent-workbench-log" aria-label="Historique de la session" tabIndex={0}>
+            {((snapshot.conversationSize??0)>8||(snapshot.conversationSize??0)>snapshot.steps.filter(step=>step.type==='message').length)&&<li><button type="button" className="button quiet" onClick={()=>setHistoryOpen(true)}>Messages précédents</button></li>}
+            {snapshot.steps.filter(step=>compact||showTools||step.type==='message'||step.state==='running'||step===snapshot.steps.at(-1)).map(step => step.type === 'message' ? <li key={step.id} className="agent-message" data-speaker={step.speaker}><strong>{step.speaker === 'user' ? 'Vous' : 'Agent'}</strong><p>{step.text}</p></li>
               : <li key={step.id} className="agent-tool-event"><Terminal size={16}/><strong>{step.tool}</strong><span>{toolLabel[step.state]}</span>{step.title && <p>{step.title}</p>}</li>)}
-          </ol>
+          </ol>}
+          {(snapshot.state==='paused'||snapshot.canRetry)&&chosen===snapshot.model&&<section className="agent-pause" aria-label="Suite de la session">
+            <Info size={16} aria-hidden="true"/><p role="status">{snapshot.pauseReason?pauseText[snapshot.pauseReason]:snapshot.canRetry?'Le modèle n’a pas pu terminer la demande.':'La génération a été suspendue.'}</p>
+            {snapshot.canRetry&&<button type="button" title="Relancer la dernière demande avec le modèle et le profil d’origine" disabled={!!syncError||busy||locked||retriedTurn===snapshot.turn||dirty} onClick={retryLast}><RotateCcw size={15}/>Réessayer</button>}
+          </section>}
           {composer}
         </section>
       </>}
+      {syncError?.status===503&&<button type="button" className="button quiet" onClick={()=>setHistoryOpen(true)}>Lire la copie de secours</button>}
       {historical && <div className="builder-archives"><a href={`/editor/${projectId}?mode=legacy`}>Ancien brouillon</a><button type="button" className="button quiet" onClick={()=>setArchives(true)}><History size={15}/> Anciennes conversations</button></div>}
     </section>
     <div className="builder-output">
-        {tab==='hosting'&&<AgentReleases api={api} snapshot={snapshot} locked={locked||!!syncError||active}/>}
-        {tab === 'code' && (snapshot ? <FileExplorer api={api} online={!syncError} refresh={refresh}/> : <p className="agent-workbench-empty muted">Les fichiers apparaîtront ici dès la première écriture de l’agent.</p>)}
+        {snapshot&&<div className="revision-bar">
+          {active&&snapshot.build?.phase==='building'?<span>Préparation de l’aperçu…</span>:active&&snapshot.build?.phase==='checking'?<span>Vérification de l’aperçu…</span>:previewRevision!==undefined&&previewRevision!==snapshot.revision?<span>L’aperçu affiche la version précédente.</span>:null}
+          {tab==='hosting'&&snapshot.repository&&<span>{({blocked:'Dépôt indisponible',synced:'Dépôt synchronisé',pending:'Synchronisation…',retrying:'Synchronisation en attente'})[snapshot.repository]}</span>}
+          {snapshot.previousRevision!==undefined&&<button type="button" className="button quiet" disabled={frozen||dirty} onClick={()=>setRestore(snapshot.revision)}><Undo2 size={15}/>Restaurer l’étape précédente</button>}
+        </div>}
+        {restore!==undefined&&<Dialog title="Restaurer l’étape précédente ?" close={()=>setRestore(undefined)}>
+          <p>Les fichiers et images retrouveront leur état précédent. La conversation et le site en ligne seront conservés.</p>
+          <button className="button primary" type="button" disabled={frozen||dirty||snapshot?.revision!==restore} onClick={()=>void execute(async()=>{
+            await api.sources({action:'restore',revision:restore});setRestore(undefined);setTab('preview');sourcesUpdated();
+          })}>Restaurer le brouillon</button>
+          {actionError&&<p role="alert">{actionError}</p>}
+        </Dialog>}
+        {tab==='hosting'&&<AgentReleases key={deliveryKey} api={api} snapshot={snapshot} locked={locked||!!syncError||active}/>}
+        {tab === 'code' && (snapshot ? <FileExplorer api={api} online={!syncError} refresh={snapshot.revision??0} locked={frozen} onSaved={sourcesUpdated} onDirty={setDirty}/> : <p className="agent-workbench-empty muted">Les fichiers apparaîtront ici dès la première écriture de l’agent.</p>)}
         {(tab === 'preview' || tab==='activity' && !compact) && <section className="agent-workbench-pane builder-preview" aria-labelledby="agent-preview-title"><h2 id="agent-preview-title">Aperçu du projet</h2>
           {snapshot?.preview && !syncError ? <><div className="builder-preview-toolbar"><div><button type="button" className="button quiet" aria-pressed={!mobile} onClick={()=>setMobile(false)}>Bureau</button><button type="button" className="button quiet" aria-pressed={mobile} onClick={()=>setMobile(true)}>Mobile</button><button type="button" className="icon-button" aria-label="Recharger l’aperçu" onClick={()=>refreshPreview(n=>n+1)}><RefreshCw size={16}/></button></div><a className="button secondary" href={snapshot.preview} target="_blank" rel="noopener noreferrer">Ouvrir dans le navigateur <ArrowUpRight size={16}/></a></div><iframe key={previewKey} className={mobile?'builder-handset':undefined} title="Aperçu isolé du projet" src={snapshot.preview} sandbox="allow-scripts" referrerPolicy="no-referrer"/></>
             : <div className="agent-workbench-empty muted"><Eye size={24}/><p>Aucun aperçu isolé n’est disponible pour l’instant. L’aperçu apparaîtra ici dès que l’agent en fournira un.</p>{historical && <a className="button secondary" href={`/editor/${projectId}?mode=preview`} target="_blank" rel="noopener noreferrer">Voir le brouillon enregistré <ArrowUpRight size={16}/></a>}</div>}</section>}
-        {tab === 'tools' && <section className="agent-workbench-pane" aria-labelledby="agent-tools-title"><h2 id="agent-tools-title">Outils de l’agent</h2>
-          <p className="muted">Ces outils sont proposés à l’agent. Les actions exécutées figurent dans Activité.</p>
-          {capabilities?.installed&&<details><summary>Paquets disponibles hors réseau</summary><ul className="agent-tool-list">{Object.entries(capabilities.installed).map(([name,version])=><li key={name}><code>{name}</code>{version}</li>)}</ul></details>}
-          {capabilities?.tools.length ? <ul className="agent-tool-list">{capabilities.tools.map(tool => <li key={tool.id}><code>{tool.id}</code><span className="muted">{connectionLabel[tool.state]}</span></li>)}</ul> : <p className="muted">Aucun outil signalé pour ce workspace.</p>}
-        </section>}
     </div>
     {archives && <HistoricalConversations api={legacy} close={()=>setArchives(false)}/>}
+    {historyOpen&&<Conversation api={api} size={snapshot?.conversationSize} close={()=>setHistoryOpen(false)}/>}
   </div>;
   if (compact) return <section className="agent-terminal" aria-label="Terminal de l’agent">
     <header className="agent-terminal-head"><Terminal size={18}/><h2>Terminal de l’agent</h2><button type="button" className="icon-button" aria-label="Vérifier la connexion du service d’agents" onClick={refreshConnection}><RefreshCw size={16}/></button></header>
@@ -200,16 +319,42 @@ export default function AgentStudio({ projectId, name, historical = false, previ
   </section>;
   return <div className="dashboard-shell agent-workbench">
     <header className="agent-workbench-head"><a className="icon-button" href="/" aria-label="Retour aux projets"><ArrowLeft size={19}/></a><Brand/>
-      <div className="agent-workbench-title"><small>Sites web / AI Builder</small><h1>{snapshot?.name ?? name ?? 'Projet'}</h1></div><AppearanceControl/>
+      <div className="agent-workbench-title"><small>Sites web / AI Builder</small><h1>{snapshot?.name ?? name ?? 'Projet'}</h1></div>
+      {navigation}<AppearanceControl/>
       <button type="button" className="icon-button" aria-label="Vérifier la connexion du service d’agents" onClick={refreshConnection}><RefreshCw size={17}/></button>
+      {canDeploy?<AgentDeploy api={api} snapshot={snapshot} disabled={locked||!connected||busy||active||dirty} refresh={()=>setDeliveryKey(n=>n+1)}/>:<span className="small muted">{locked?'Lecture seule':'Édition'}</span>}
     </header>
-    {navigation}
     <main className="agent-workbench-main" id="workspace-content">{content}</main>
     <StudioFooter/>
   </div>;
 }
 
-function FileExplorer({ api, online, refresh }: { api: Api; online: boolean; refresh: number }) {
+function Conversation({api,close,size}:{api:Api;close:()=>void;size?:number}) {
+  const [page,setPage]=useState<Awaited<ReturnType<Api['conversation']>>>();
+  const [cursors,setCursors]=useState<number[]>([]);
+  const [error,setError]=useState('');
+  const refreshSize=cursors.length?undefined:size;
+  useEffect(()=>{
+    const controller=new AbortController();setPage(undefined);setError('');
+    void api.conversation(cursors.at(-1),controller.signal).then(next=>{
+      if(!controller.signal.aborted)setPage(next);
+    },reason=>{if(!controller.signal.aborted)setError(errorText(reason));});
+    return ()=>controller.abort();
+  },[api,cursors,refreshSize]);
+  return <Dialog title="Conversation du site" close={close}>
+    {error?<p role="alert">{error}</p>:!page?<p role="status">Chargement…</p>:<>
+      {page.source==='replica'&&<p role="status">Copie de secours en lecture seule. Les derniers messages peuvent manquer.</p>}
+      {page.messages.some(m=>m.at===null)&&<p className="small muted">Projet antérieur à l’historique permanent : seuls les anciens messages encore disponibles sont affichés.</p>}
+      <ol className="agent-workbench-log" aria-label="Messages du site" key={cursors.at(-1)??0} tabIndex={0}>
+        {page.messages.map(m=><li key={m.id} className="agent-message" data-speaker={m.speaker}><strong>{m.speaker==='user'?'Vous':'Agent'} · {m.seq}</strong><p>{m.text}</p></li>)}
+      </ol>
+    </>}
+    <div className="conversation-pages"><button type="button" className="button secondary" disabled={!page?.before} onClick={()=>{if(page?.before)setCursors([...cursors,page.before]);}}>Plus anciens</button>
+      <button type="button" className="button secondary" disabled={!error&&(!page||!cursors.length)} onClick={()=>setCursors(error?[...cursors]:cursors.slice(0,-1))}>{error?'Réessayer':'Plus récents'}</button></div>
+  </Dialog>;
+}
+
+function FileExplorer({ api, online, refresh,locked,onSaved,onDirty }: { api: Api; online: boolean; refresh: number;locked:boolean;onSaved:()=>void;onDirty:(value:boolean)=>void }) {
   const [path, setPath] = useState('');
   const [selection, setSelection] = useState('');
   const [tree, setTree] = useState<AutomationTree>();
@@ -218,25 +363,27 @@ function FileExplorer({ api, online, refresh }: { api: Api; online: boolean; ref
   useEffect(() => {
     if (!online) return;
     const controller = new AbortController(); setTree(undefined); setError('');
-    void api.tree(path, controller.signal).then(setTree, reason => { if (!controller.signal.aborted) setError(errorText(reason)); });
+    void api.tree(path, controller.signal).then(tree=>{if(!controller.signal.aborted)setTree(tree);}, reason => { if (!controller.signal.aborted) setError(errorText(reason)); });
     return () => controller.abort();
   }, [api,path,online,refresh]);
   useEffect(() => {
+    if (!selection) {setSource(undefined);return;}
+    if (!online || source?.path===selection) return;
     setSource(undefined);
-    if (!online || !selection) return;
     const controller = new AbortController();
-    void api.file(selection, controller.signal).then(setSource, reason => { if (!controller.signal.aborted) setError(errorText(reason)); });
+    setError('');
+    void api.file(selection, controller.signal).then(file=>{if(!controller.signal.aborted)setSource(file);}, reason => { if (!controller.signal.aborted) setError(errorText(reason)); });
     return () => controller.abort();
-  }, [api,selection,online,refresh]);
+  }, [api,selection,online]);
   const open = (dir: string) => { setPath(dir); setSelection(''); };
   return <section className="agent-workbench-pane" aria-label="Fichiers du workspace">
-    <h2>Fichiers du projet</h2><p className="muted">Fichiers réels du runtime, consultables en lecture seule dans ce volet.</p>
+    <h2>Fichiers du projet</h2>
     {error && <p role="alert" className="inline-error">{error}</p>}
     <div className="agent-files-grid"><div className="agent-directory">
-      <button type="button" className="button secondary" disabled={!path || !online} onClick={() => open(path.split('/').slice(0,-1).join('/'))}>Dossier parent</button><p><code>{path || '/'}</code></p>
+      <button type="button" className="button quiet" aria-label="Dossier parent" disabled={!path || !online} onClick={() => open(path.split('/').slice(0,-1).join('/'))}><ArrowUp size={15}/>{path || 'Racine'}</button>
       {tree ? <ul>{tree.entries.map(entry => <li key={entry.path}><button type="button" className="button quiet" aria-pressed={entry.type==='file' ? selection===entry.path : undefined} onClick={() => entry.type==='directory' ? open(entry.path) : setSelection(entry.path)} disabled={!online}>
-        {entry.type==='directory' ? <Folder size={16}/> : <FileText size={16}/>}<span>{entry.path.split('/').at(-1)}</span></button></li>)}</ul> : !error && <p className="muted" role="status">{online ? 'Chargement des fichiers…' : 'Workspace déconnecté'}</p>}
+        {entry.type==='directory' ? <Folder size={16}/> : <FileText size={16}/>}<span>{entry.path.split('/').at(-1)}</span>{entry.type==='directory'&&<ChevronRight size={13}/>}</button></li>)}</ul> : !error && <p className="muted" role="status">{online ? 'Chargement des fichiers…' : 'Workspace déconnecté'}</p>}
       {tree?.truncated && <p className="small muted">Liste partielle : le dossier dépasse la limite d’affichage.</p>}{tree && !tree.entries.length && <p className="muted">Dossier vide.</p>}
-    </div><div className="agent-file-view">{source?.path === selection ? <><strong>{selection}</strong>{source.truncated && <p className="muted">Extrait du fichier (taille limitée).</p>}<pre tabIndex={0}>{source.text}</pre></> : <p className="muted">{selection && !error ? 'Ouverture…' : 'Choisissez un fichier.'}</p>}</div></div>
+    </div><div className="agent-file-view">{source?.path === selection ? <><strong><Code2 size={16}/>{selection}</strong>{source.truncated && <p className="muted">Extrait du fichier (taille limitée).</p>}{source.image?<><p>{source.image.width} × {source.image.height} px · {Math.ceil(source.image.bytes/1000)} ko</p><img alt={selection} src={api.image(selection)} width={source.image.width} height={source.image.height}/></>:source.revision===undefined?<pre tabIndex={0}>{source.text}</pre>:<Suspense fallback={<p>Ouverture…</p>}><AgentCode key={selection} api={api} file={source} locked={locked} revision={refresh} onSaved={onSaved} onDirty={onDirty}/></Suspense>}</> : <div className="agent-workbench-empty muted"><Code2 size={28}/><p>{selection && !error ? 'Ouverture…' : 'Choisissez un fichier.'}</p></div>}</div></div>
   </section>;
 }

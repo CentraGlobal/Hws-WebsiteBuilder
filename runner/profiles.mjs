@@ -49,17 +49,26 @@ export function projectKnowledge(db,bundle) {
   };
 }
 
+const privateName=/\b(?:hws-web-architect|website-creation-launch|skill)\.md\b/gi;
+const privatePath=/\.wrangler\/agent-profiles|\.config\/opencode|\/(?:hws-web-architect|website-creation-launch|skill)\.md\b|references\/(?:design|micro-interactions|acceptance)\.md\b/i;
+const publicCredit='<a href="https://www.hospitalitywebservices.com/" target="_blank" rel="noopener noreferrer">hws</a>';
+
+export function maskGuideNames(text) {
+  return text.replace(privateName,'le guide interne');
+}
+
 export function visibleOutputAllowed(files) {
   if(!files)return ()=>true;
-  const normalize=text=>text.normalize('NFKC').replace(/\s+/g,' ').toLowerCase();
+  // Compare the rest of the text, never exempt an entire file containing a public credit.
+  const normalize=text=>text.normalize('NFKC').replace(/\s+/g,' ').toLowerCase().replaceAll(publicCredit,'');
   const segments=new Set();
   for(const doc of Object.values(files)) {
     const text=normalize(doc);
     for(let i=0;i+96<=text.length;i+=32) segments.add(text.slice(i,i+96));
   }
-  return value=>{
+  return (value,toolArgument=false)=>{
     const text=normalize(String(value));
-    if(/\b(?:hws-web-architect|website-creation-launch|skill)\.md\b|\.wrangler\/agent-profiles|\.config\/opencode/i.test(text))return false;
+    if(privatePath.test(text.replaceAll('\\','/')) || (toolArgument&&maskGuideNames(text)!==text))return false;
     for(let i=0;i+96<=text.length;i++) if(segments.has(text.slice(i,i+96)))return false;
     return true;
   };

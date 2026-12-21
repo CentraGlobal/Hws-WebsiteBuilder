@@ -5,7 +5,6 @@
 .model-catalog-search { border-color:var(--studio-control); color:var(--studio-muted); flex:1 1 205px; min-width:0; }
 .model-catalog-search input { min-width:0; }
 .model-catalog-note { padding:8px; border-radius:7px; font-size:.82rem; background:var(--studio-alert-bg); color:var(--studio-alert); }
-.model-use-filter[aria-pressed=true] { background:var(--studio-accent-bg); color:var(--studio-accent); border-color:var(--studio-accent-edge); }
 .model-catalog-list { display:grid; gap:4px; list-style:none; margin:0; padding:3px; max-height:min(46svh,490px); min-height:0; overflow:auto; border:1px solid var(--studio-divider); border-radius:8px; }
 .model-catalog-row > button { display:flex; align-items:center; width:100%; min-height:54px; gap:6px; padding:6px 8px; text-align:left; border:1px solid transparent; border-radius:7px; background:var(--studio-soft); color:var(--studio-text); }
 .model-catalog-row > button:not(:disabled):hover,.model-catalog-row[data-selected=true] > button { background:var(--studio-accent-bg); border-color:var(--studio-accent-edge); color:var(--studio-accent); }

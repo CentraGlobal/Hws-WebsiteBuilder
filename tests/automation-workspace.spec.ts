@@ -1,11 +1,172 @@
 import { expect, test } from '@playwright/test';
-import { AgentRuntime, approvedPreview } from '../src/edge/automation';
+import { AgentRuntime, approvedPreview,placementFor } from '../src/edge/automation';
 import { chooseOption, createTestProject } from './helpers';
 
 const origin='http://127.0.0.1:8803';
 const headers={origin,'content-type':'application/json'};
 const prompt='  Analyse https://example.org/ avec les outils du modèle.\nÉcris les fichiers dans la structure que tu choisis.  ';
 const input=(name:string)=>({kind:'automation',name,model:'fixture/native-stack',prompt,requestId:crypto.randomUUID()});
+
+test('les cartes AI Builder montrent le hero compilé et conservent un repli sans génération',async({page},info)=>{
+  await page.request.get('/api/projects');
+  const created=await page.request.post('/api/projects',{headers,data:input('Hero de recette')});
+  expect(created.status()).toBe(201);
+  const {id}=await created.json();
+  const rid=crypto.randomUUID();let proofs=0,posts=0;
+  const jpeg=await page.screenshot({type:'jpeg'});
+  await page.route(`**/api/projects/${id}/automation**`,route=>{
+    if(route.request().method()!=='GET'){posts++;return route.abort();}
+    if(route.request().url().includes('/proofs/')){proofs++;return route.fulfill({contentType:'image/jpeg',body:jpeg});}
+    return route.fulfill({json:{state:'idle',model:'fixture/native-stack',steps:[],permissions:[],selected:rid,versions:[{rid}]}});
+  });
+  await page.goto('/');await page.getByRole('button',{name:'Refuser l’optionnel'}).click();
+  const image=page.getByRole('img',{name:'Aperçu de la page d’accueil : Hero de recette'});
+  await expect(image).toBeVisible();await image.evaluate((img:HTMLImageElement)=>img.decode());
+  await expect(image).toHaveAttribute('src',/^blob:/);
+  for(const [width,height] of [[320,740],[390,844],[844,390],[1440,900]]) {
+    await page.setViewportSize({width,height});
+    expect(await image.evaluate(el=>getComputedStyle(el).objectFit==='cover'&&getComputedStyle(el).objectPosition==='50% 0%'&&document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await page.screenshot({path:info.outputPath(`hero-card-${width}.png`)});
+  }
+  expect(proofs).toBe(1);expect(posts).toBe(0);
+  await page.route(`**/api/projects/${id}/automation**`,route=>route.fulfill({status:503,json:{error:'Indisponible'}}));
+  await page.reload();
+  await expect(page.getByRole('img',{name:'Aperçu de la page d’accueil : Hero de recette'})).toHaveCount(0);
+  await expect(page.getByText('Suivre la création du site',{exact:true})).toBeVisible();
+});
+
+test('répartition : le site reste sur son moteur après redimensionnement, une panne ne crée pas de deuxième fil',async()=>{
+  const visits:string[]=[];
+  const service=(name:string)=>({fetch:async()=>{visits.push(name);return Response.json({state:'idle',model:'fixture/agent',steps:[],permissions:[]});}});
+  const env={HWS_AGENT:service('default'),HWS_POOL_A:service('A'),HWS_POOL_B:service('B'),HWS_AGENT_POOL:'HWS_POOL_A,HWS_POOL_B'};
+  const id='00000001-431e-4783-913b-d422b869b101';
+  const assigned=placementFor(env,id);
+  expect(assigned).toBe('HWS_POOL_B');
+  env.HWS_AGENT_POOL='HWS_POOL_A';
+  await new AgentRuntime(env,'a'.repeat(64),assigned).snapshot(id);
+  await expect(new AgentRuntime({...env,HWS_POOL_B:undefined},'a'.repeat(64),assigned).snapshot(id)).rejects.toMatchObject({status:503});
+  await new AgentRuntime(env,'a'.repeat(64),placementFor(env,id)).snapshot(id);
+  expect(visits).toEqual(['B','A']);
+});
+
+test('pause après vérification : accès tactile à l’aperçu et préparation sans envoi',async({browser},info)=>{
+  const context=await browser.newContext({baseURL:origin,hasTouch:true,reducedMotion:'reduce'});
+  try {
+    const page=await context.newPage();
+    const project=await createTestProject(page.request,'Session en pause','blank');
+    const model='fixture/native-stack',selected=crypto.randomUUID();
+    const capabilities={runtime:'Recette',agents:['build','plan'],models:[{id:model,label:'Modèle de recette',provider:'Test',vision:true}],canCreate:true,tools:[{id:'import_image',state:'declared'}],generationMode:'provider'};
+    const snapshot={name:'Recette',state:'paused',model,turn:3,canRetry:true,steps:[{type:'message',id:'a',speaker:'user',text:'Ajuste la page d’accueil.'}],permissions:[],revision:20,selected,versions:[{rid:selected,revision:20}],
+      calls:36,pauseReason:'quota',review:{decision:'incomplete',revision:20,checks:0},
+      preview:'http://localhost:8802/preview',build:{phase:'ready',revision:20,detail:'Version privée vérifiée'}};
+    let posts=0;
+    await page.route(`**${project.api}/automation**`,route=>{
+      if(route.request().method()!=='GET'){posts++;return route.abort();}
+      return route.fulfill({json:route.request().url().endsWith('capabilities')?capabilities:snapshot});
+    });
+    await page.route(snapshot.preview,route=>route.fulfill({contentType:'text/html; charset=utf-8',body:'<h1>Essai privé</h1>'}));
+    await page.goto(project.editor);await page.getByRole('button',{name:'Refuser l’optionnel'}).tap();
+    const pause=page.getByRole('region',{name:'Suite de la session'});
+    for(const [width,height] of [[320,740],[390,844],[430,932],[844,390],[768,1024],[1365,850]]) {
+      await page.setViewportSize({width,height});
+      await expect(pause.getByRole('button',{name:'Réessayer'})).toBeEnabled();
+      await expect(page.getByText(/36 réponses du modèle|captures du site et des références|Brouillon privé|Voir l’aperçu|Préparer la suite|Conversation du site/)).toHaveCount(0);
+      await page.getByRole('button',{name:'Journal',exact:true}).tap();
+      await expect(page.getByText(/36 réponses du modèle/)).toBeVisible();
+      await expect(page.getByText(/Revue incomplète/)).toBeVisible();
+      await page.getByRole('button',{name:'Journal',exact:true}).tap();
+      await expect(pause).toContainText('Quota du modèle atteint');
+      await expect(page.getByText('Exécution interrompue')).toHaveCount(0);
+      expect(await pause.getByRole('button').evaluateAll(buttons=>buttons.every(b=>b.clientWidth>=b.scrollWidth&&b.clientHeight>=b.scrollHeight&&b.getBoundingClientRect().height>=44&&document.documentElement.scrollWidth<=innerWidth))).toBe(true);
+      await page.screenshot({path:info.outputPath(`pause-${width}.png`)});
+      await page.getByRole('button',{name:'Aperçu',exact:true}).tap();
+      await expect(page.frameLocator('iframe').getByText('Essai privé')).toBeVisible();
+      await page.getByRole('button',{name:'Activité',exact:true}).tap();
+      const field=page.getByLabel('Votre consigne');
+      await expect(field).toHaveValue('');
+      await expect(page.getByLabel('Budget de génération')).toHaveCount(0);
+      await expect(page.getByText(/Aucun plafond HWS/)).toHaveCount(0);
+      const upload=page.getByRole('button',{name:'Importer des images'});
+      await expect(upload).toHaveText('');
+      expect(await upload.evaluate(el=>el.getBoundingClientRect().height>=44&&el.getBoundingClientRect().width>=44&&el.clientWidth>=el.scrollWidth&&document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+      const chooser=page.waitForEvent('filechooser');await upload.tap();await (await chooser).setFiles([]);
+      await page.screenshot({path:info.outputPath(`provider-${width}.png`)});
+      await field.fill('');
+    }
+    snapshot.revision=21;await page.reload();
+    await expect(page.getByText('L’aperçu affiche la version précédente.')).toBeVisible();await expect(page.getByText(/Revue incomplète/)).toHaveCount(0);expect(posts).toBe(0);
+  } finally {await context.close();}
+});
+
+test('génération longue : relance uniquement au clic, sans transmettre le brouillon',async({browser},info)=>{
+  const context=await browser.newContext({baseURL:origin,hasTouch:true,reducedMotion:'reduce'});
+  try {
+    const page=await context.newPage();
+    const project=await createTestProject(page.request,'Réponse longue','blank');
+    const model='fixture/native-stack';
+    const capabilities={runtime:'Recette',models:[{id:model,label:'Test',provider:'Test'}],canCreate:true,tools:[]};
+    const base={model,steps:[],permissions:[],calls:6,revision:11,turn:7};
+    let posts=0,paused=false,receiving=false;
+    await page.route(`**${project.api}/automation**`,route=>{
+      if(route.request().method()!=='GET'){
+        posts++;expect(route.request().url()).toMatch(/\/automation\/retry$/);
+        expect(route.request().postDataJSON()).toEqual({requestId:expect.any(String),expectedTurn:7,revision:11});
+        paused=false;return route.fulfill({status:202,json:{accepted:true}});
+      }
+      const snapshot=paused?{...base,state:'paused',canRetry:true,pauseReason:'upstream_timeout'}:
+        {...base,state:'running',inference:{receiving,seconds:107}};
+      return route.fulfill({json:route.request().url().endsWith('capabilities')?capabilities:snapshot});
+    });
+    await page.setViewportSize({width:390,height:844});
+    await page.goto(project.editor);await page.getByRole('button',{name:'Refuser l’optionnel'}).tap();
+    await expect(page.getByText('En attente du modèle · 107 s')).toBeVisible();
+    receiving=true;
+    await expect(page.getByText('Réception de la réponse · 107 s')).toBeVisible();
+    await expect(page.getByRole('button',{name:'Arrêter',exact:true})).toBeEnabled();
+    paused=true;
+    const pause=page.getByRole('region',{name:'Suite de la session'});
+    await expect(pause).toContainText('Le modèle n’a pas répondu à temps');
+    await expect(page.getByText(/Exécution interrompue|Réception de la réponse/)).toHaveCount(0);
+    for(const [width,height] of [[320,740],[390,844],[430,932],[844,390],[1440,900]]) {
+      await page.setViewportSize({width,height});
+      const prepare=pause.getByRole('button',{name:'Réessayer'});
+      expect(await prepare.evaluate(el=>el.getBoundingClientRect().height>=44&&el.scrollWidth<=el.clientWidth&&document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+      await page.screenshot({path:info.outputPath(`timeout-${width}.png`)});
+    }
+    expect(posts).toBe(0);
+    const field=page.getByLabel('Votre consigne');
+    await field.fill('Brouillon distinct');await pause.getByRole('button',{name:'Réessayer'}).tap();
+    await expect(pause).toHaveCount(0);await expect(field).toHaveValue('Brouillon distinct');expect(posts).toBe(1);
+  } finally {await context.close();}
+});
+
+test('reprendre une consigne complète ne déclenche aucun envoi et préserve le brouillon',async({page},info)=>{
+  const project=await createTestProject(page.request,'Récupération','blank');
+  const retryPrompt='Projet fictif\n'+'x'.repeat(21000)+' fin';
+  const model='fixture/native-stack';
+  const capabilities={runtime:'Recette',models:[{id:model,label:'Test',provider:'Test'}],canCreate:true,tools:[]};
+  let posts=0;
+  await page.route(`**${project.api}/automation**`,route=>{
+    if(route.request().method()!=='GET'){posts++;return route.abort();}
+    return route.fulfill({json:route.request().url().endsWith('capabilities')?capabilities:{name:'Récupération',model,state:'failed',steps:[],permissions:[],retryPrompt,error:'Réponse non conforme à la confidentialité du projet.'}});
+  });
+  await page.goto(project.editor);
+  await page.getByRole('button',{name:'Refuser l’optionnel'}).click();
+  const restore=page.getByRole('button',{name:/Reprendre la consigne/});
+  const field=page.getByLabel('Votre consigne');
+  await expect(page.getByText(/La cause exacte/)).toBeVisible();
+  for(const [width,height] of [[1365,850],[320,740],[430,932],[844,390],[390,844]]) {
+    await page.setViewportSize({width,height});
+    await expect(restore).toBeVisible();
+    expect(await restore.evaluate(b=>b.clientWidth>=b.scrollWidth&&b.clientHeight>=b.scrollHeight&&b.getBoundingClientRect().height>=44&&document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await page.screenshot({path:info.outputPath(`reprise-${width}.png`)});
+  }
+  await field.fill('Mon brouillon');await page.reload();
+  await expect(field).toHaveValue('Mon brouillon');await expect(restore).toHaveCount(0);
+  await field.fill('');await restore.click();
+  await expect(field).toHaveValue(retryPrompt);await expect(field).toBeFocused();
+  await page.reload();await expect(field).toHaveValue(retryPrompt);expect(posts).toBe(0);
+});
 
 test('pas de runtime : aucun substitut ; aperçu sur une origine d’isolation approuvée uniquement', async()=>{
   await expect(new AgentRuntime({},'a'.repeat(64)).capabilities()).rejects.toMatchObject({status:503});
@@ -39,10 +200,8 @@ test('création Hostinger → espace d’agents : consigne intacte, activité na
   await nav.getByRole('button',{name:'Aperçu',exact:true}).click();
   await expect(page.locator('iframe[title="Aperçu isolé du projet"]')).toHaveAttribute('sandbox','allow-scripts');
   await expect(page.frameLocator('iframe').getByRole('heading',{name:'Rendu séparé'})).toBeVisible();
-  await nav.getByRole('button',{name:'Outils'}).click();
-  await expect(page.getByText('MCP · playwright')).toBeVisible();
-  await expect(page.getByText('Non connecté', {exact:true})).toBeVisible();
-  await page.screenshot({path:info.outputPath('workspace-outils.png')});
+  await expect(nav.getByRole('button')).toHaveText(['Activité','Fichiers','Aperçu','Versions']);
+  await page.screenshot({path:info.outputPath('workspace-apercu.png')});
   await page.reload();
   await expect(page.getByRole('heading',{name:'Atelier orienté agents'})).toBeVisible();
   await expect(page.getByRole('button',{name:'Publier le site'})).toHaveCount(0);
@@ -64,13 +223,15 @@ test('actions de session et choix ponctuel ; isolation inter-espace, chemins et 
   finally { await stranger.close(); }
   await page.goto(`/editor/${id}`);
   await page.getByRole('button',{name:'Refuser l’optionnel'}).click();
-  await page.getByLabel('Votre consigne').fill('Examine la référence, puis attends ma confirmation.');
+  await page.getByLabel('Votre consigne').fill('Examine la référence puis compile le projet.');
   await page.getByRole('button',{name:'Envoyer',exact:true}).click();
-  await expect(page.getByText('Autoriser webfetch ?')).toBeVisible();
+  await expect(page.getByText('Lecture publique simulée')).toBeVisible();
+  await expect(page.getByText('Autoriser webfetch ?')).toHaveCount(0);
+  await expect(page.getByText('Autoriser build_project ?')).toBeVisible();
   await page.getByRole('button',{name:'Autoriser une fois'}).click();
   await expect(page.getByText('Autorisation ponctuelle reçue.')).toBeVisible();
   await page.getByRole('button',{name:'Arrêter',exact:true}).click();
-  await expect(page.getByText('Session disponible',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Arrêter',exact:true})).toHaveCount(0);
 });
 
 test('l’aperçu hors liste est refusé et le workspace reste lisible au toucher',async({browser})=>{
@@ -129,13 +290,14 @@ test('une session explicitement reliée reçoit les messages du terminal du mêm
   await page.goto(project.editor);
   await page.getByRole('button',{name:'Refuser l’optionnel'}).click();
   const terminal=page.getByRole('region',{name:'Terminal de l’agent'});
-  await expect(terminal.getByText('Session disponible',{exact:true})).toBeVisible();
+  await expect(terminal.getByLabel('Votre consigne')).toBeEditable();
   await terminal.getByLabel('Votre consigne').fill(prompt);
   const path=`${project.api}/automation/prompts`;
   const actual=page.waitForRequest(r=>r.method()==='POST' && new URL(r.url()).pathname===path);
   await terminal.getByRole('button',{name:'Envoyer',exact:true}).click();
   expect((await actual).postDataJSON()).toEqual({model:'fixture/native-stack',prompt,requestId:expect.any(String)});
-  await expect(terminal.getByText('Autoriser webfetch ?')).toBeVisible();
+  await expect(terminal.getByText('Lecture publique simulée')).toBeVisible();
+  await expect(terminal.getByText('Autoriser webfetch ?')).toHaveCount(0);
   await page.getByRole('navigation',{name:'Vues du workspace'}).getByRole('button',{name:'Fichiers',exact:true}).click();
   await expect(page.getByRole('button',{name:'src',exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'site.json',exact:true})).toHaveCount(0);
@@ -178,14 +340,14 @@ test('AI Builder : sélectionner un modèle au premier envoi, puis en changer sa
     const outgoing=page.waitForRequest(req=>req.method()==='POST'&&req.url().endsWith(expected));
     await page.getByRole('button',{name:'Envoyer',exact:true}).click();await outgoing;
     await expect(page.getByLabel('Votre consigne')).toHaveValue('');
-    await expect(page.getByText('Session disponible',{exact:true})).toBeVisible();
+    await expect(page.getByRole('region',{name:'Activité de l’agent'})).toBeVisible();
   }
   expect(sent).toEqual([28,17].map(i=>({requestId:expect.any(String),model:models[i].id,prompt,agent:i===28?'plan':'hws-web-architect'})));
   expect(await (await page.request.get(`${project.api}/workspace`)).json()).toEqual(before);
 });
 
 test('le profil de création est distinct du modèle et ne livre aucun guide dans le navigateur',async({page})=>{
-  const data={mode:'automation',capabilities:{runtime:'Recette',canCreate:true,agents:['build','plan','hws-web-architect'],models:[{id:'fixture/native-stack',label:'Modèle de recette',provider:'Test'}],tools:[]}};
+  const data={mode:'automation',capabilities:{runtime:'Recette',canCreate:true,generationMode:'provider',agents:['build','plan','hws-web-architect'],models:[{id:'fixture/native-stack',label:'Modèle de recette',provider:'Test'}],tools:[]}};
   await page.route('**/api/automation',route=>route.fulfill({json:data}));
   await page.setViewportSize({width:390,height:844});
   await page.goto('/');await page.getByRole('button',{name:'Refuser l’optionnel'}).click();
@@ -195,6 +357,8 @@ test('le profil de création est distinct du modèle et ne livre aucun guide dan
   await chooseOption(page,form.getByRole('combobox',{name:'Agent',exact:true}),'HWS Web Architect');
   await chooseOption(page,form.getByRole('combobox',{name:'Modèle IA',exact:true}),'Modèle de recette');
   await form.getByLabel('Prompt complet').fill('Projet de recette indépendant');
+  await expect(form.getByLabel('Budget de génération')).toHaveCount(0);
+  await expect(form.getByText(/Aucun plafond HWS/)).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   const post=page.waitForRequest(r=>r.method()==='POST' && new URL(r.url()).pathname==='/api/projects');
   await form.getByRole('button',{name:'Démarrer l’agent'}).click();

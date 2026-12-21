@@ -27,6 +27,7 @@
   position:absolute; display:block; inset:0 auto auto 0; border:0; pointer-events:none;
   width:960px; height:540px; transform:scale(var(--thumbnail-scale,.3)); transform-origin:top left;
 }
+.project-hero-thumbnail{display:block;width:100%;height:100%;position:absolute;inset:0;object-fit:cover;object-position:center top;pointer-events:none}
 .project-placeholder {
   display:grid; place-content:center; justify-items:center; gap:8px; height:100%; padding:12px 16px;
   text-align:center; font-size:.8rem; color:var(--studio-muted);
@@ -51,6 +52,9 @@
 .project-edit svg:last-child { margin-left:auto; }
 .project-edit:hover { background:var(--studio-primary); color:#fff; }
 .project-archive { flex:none; }
+.project-card-actions .icon-button{min-width:44px;min-height:44px;flex:none}
+.project-card-actions .project-edit{white-space:normal;min-height:44px;overflow-wrap:anywhere}
+@media(max-width:400px){.project-card-actions .project-edit svg{display:none}}
 @media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) {
   .project-edit svg:last-child { transition:transform .18s cubic-bezier(.22,1,.36,1); }
   .project-edit:hover svg:last-child { transform:translateX(2px); }

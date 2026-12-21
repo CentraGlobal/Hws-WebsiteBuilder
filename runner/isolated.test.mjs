@@ -8,24 +8,48 @@ test('site de recette indépendant : hydratation, ouverture du menu au toucher, 
   const requests=[];
   const read=async url=>{
     requests.push(url);
+    if(url.endsWith('.png'))return pixel;
     const sheet=url.endsWith('.css'),script=url.endsWith('.js');
-    const text=sheet?'h1{font-size:38px;color:#312369}':script?`document.body.innerHTML='<h1>Éditions du vent</h1><p>Un catalogue de livres illustrés à découvrir dans notre librairie de démonstration.</p><button id="open">Explorer</button>';document.querySelector('button').onclick=()=>document.body.insertAdjacentHTML('beforeend','<nav><a href="/catalogue">Catalogue</a></nav>')`:
-      '<!doctype html><html lang="fr"><head><title>Recette</title><link rel="stylesheet" href="/test.css"><script defer src="/test.js"></script><script src="https://other.example.org/blocked.js"></script></head><body></body></html>';
+    const text=sheet?'h1{font-size:38px;color:#312369}':script?`document.body.innerHTML='<h1>Éditions du vent</h1><p>Un catalogue de livres illustrés à découvrir dans notre librairie de démonstration.</p><img src="https://cdn.example.org/cover.png" alt="Livre"><button id="open">Explorer</button>';document.querySelector('button').onclick=()=>document.body.insertAdjacentHTML('beforeend','<nav><a href="/catalogue">Catalogue</a></nav>');fetch('https://other.example.org/private').catch(()=>{})`:
+      '<!doctype html><html lang="fr"><head><title>Recette</title><link rel="stylesheet" href="https://cdn.example.org/test.css"><script defer src="https://cdn.example.org/test.js"></script><script src="https://127.0.0.1/blocked.js"></script></head><body></body></html>';
     return {type:sheet?'text/css':script?'text/javascript':'text/html',data:Buffer.from(text).toString('base64')};
   };
-  const r=JSON.parse(await browsePublicPage('https://example.org/',{width:390,actions:[{action:'click',selector:'#open'}]},signal(),kit,read));
+  let capture;
+  const r=JSON.parse(await browsePublicPage('https://example.org/',{width:390,actions:[{action:'click',selector:'#open'}]},signal(),kit,read,data=>capture=data));
+  assert.ok(capture?.startsWith('/9j/'));assert.ok(!JSON.stringify(r).includes(capture));
   assert.ok(r.rendered);assert.equal(r.actions,1);assert.equal(r.headings[0],'Éditions du vent');
   assert.equal(r.links[0].url,'https://example.org/catalogue');assert.equal(r.styles.find(el=>el.tag==='H1').size,'38px');
-  assert.ok(requests.every(url=>new URL(url).origin==='https://example.org'));
+  assert.equal(r.images[0].width,1);
+  assert.deepEqual(requests.sort(),['https://example.org/','https://cdn.example.org/test.css','https://cdn.example.org/test.js','https://cdn.example.org/cover.png'].sort());
 });
 const react={react:kit.installed.react,'react-dom':kit.installed['react-dom']};
+const pixel={type:'image/png',data:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='};
+test('images : refus des octets invalides ou du type falsifié',async()=>{
+  await assert.rejects(kit.image({...pixel,data:Buffer.from('not an image').toString('base64')},'webp',signal()));
+  await assert.rejects(kit.image({...pixel,type:'image/jpeg'},'webp',signal()));
+});
 const fixture=(build,deps)=>['package.json',JSON.stringify({private:true,scripts:{build,prebuild:'exit 31',postinstall:'exit 32'},dependencies:deps})];
+test('Vite : une feuille importée absente remonte sa cause, pas la pile interne',async()=>{
+  const files=[fixture('vite build',{vite:kit.installed.vite}),['index.html','<link rel="stylesheet" href="/base.css">'],['base.css','@import "./absente.css";']];
+  await assert.rejects(kit.build(files,'dist',signal()),error=>{
+    assert.match(error.message,/absente\.css/);assert.doesNotMatch(error.message,/at async|loadImportContent/);return true;
+  });
+});
 const component=`'use client'; import React from 'react'; export default function App(){const [n,set]=React.useState(0);return <main><h1>Exécution</h1><button id="test" onClick={()=>set(n+1)}>Compteur {n}</button>{n>0&&<p id="ok">Réponse interactive</p>}</main>}`;
 for(const next of [false,true]) test(`${next?'Next.js':'Vite'} + React : compilation puis vraie interaction dans un second conteneur`,async()=>{
   const files=next?[fixture('next build --webpack',{...react,next:kit.installed.next}),['next.config.mjs',`export default {output:'export',experimental:{cpus:1}}`],
     ['app/layout.jsx',`export const metadata={title:'Recette Next'};export default function Layout({children}){return <html lang="fr"><body>{children}</body></html>}`],['app/page.jsx',component]]:
     [fixture('vite build',{...react,vite:kit.installed.vite}),['index.html','<!doctype html><html lang="fr"><meta name="viewport" content="width=device-width"><title>Recette Vite</title><div id="root"></div><script type="module" src="/src.jsx"></script></html>'],['src.jsx',component+`; import {createRoot} from 'react-dom/client';createRoot(document.querySelector('#root')).render(<App/>);`]];
+  const image=await kit.image(pixel,'webp',signal());
+  assert.equal(image.width,1);
+  files.push(['public/images/asset.webp',{base64:image.data}]);
+  if(!next) {
+    files.push(['src/pixel.png',{base64:pixel.data}]);
+    files[2][1]+=`import photo from './src/pixel.png';document.body.dataset.photo=photo;`;
+  }
   const {assets,bytes}=await kit.build(files,next?'out':'dist',signal());
+  assert.equal(new Map(assets).get('images/asset.webp'),image.data);
+  if(!next)assert.ok(assets.some(([path,data])=>path.endsWith('.js')&&Buffer.from(data,'base64').toString().includes(pixel.data)));
   assert.ok(bytes>5000);
   const {report}=await kit.inspect(assets,{route:'/',width:next?1440:390,actions:[{action:'click',selector:'#test'},{action:'visible',selector:'#ok'}]},signal());
   assert.equal(report.h1,1);assert.equal(report.errors.length,0,JSON.stringify(report.errors));assert.match(report.text,/Compteur 1/);

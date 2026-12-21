@@ -5,7 +5,7 @@ export const automationModelId = z.string().min(3).max(220).regex(/^[a-zA-Z0-9_.
 const prompt = z.string().max(24_000).refine(value => !!value.trim(), 'Écrivez une consigne pour l’agent.');
 export const agentIds=['build','plan','hws-web-architect'] as const;
 export type AgentId=typeof agentIds[number];
-export const automationPrompt = z.strictObject({ requestId: z.uuid(), model: automationModelId, prompt, agent:z.enum(agentIds).optional() });
+export const automationPrompt = z.strictObject({ requestId: z.uuid(), model: automationModelId, prompt, agent:z.enum(agentIds).optional(),expectedTurn:z.int().nonnegative().optional() });
 export const automationProject = automationPrompt.extend({ kind: z.literal('automation'), name: z.string().trim().min(1).max(48) });
 export type AutomationProjectInput = z.infer<typeof automationProject>;
 export type AutomationPrompt = z.infer<typeof automationPrompt>;
@@ -13,9 +13,9 @@ export type AutomationPrompt = z.infer<typeof automationPrompt>;
 export const runtimeCapabilities = z.object({
   runtime: text(70), version: text(50).optional(), canCreate: z.boolean(),
   agents:z.array(z.enum(agentIds)).max(3).optional(),
-  canStart: z.boolean().optional(), maxSteps: z.number().int().positive().optional(),
+  canStart: z.boolean().optional(), generationMode:z.literal('provider').optional(),
   installed:z.record(z.string().max(90),text(64)).optional(),
-  models: z.array(z.object({ id: automationModelId, label: text(140), provider: text(60) })).max(500),
+  models: z.array(z.object({ id: automationModelId, label: text(140), provider: text(60),vision:z.boolean().optional(),localTest:z.literal(true).optional() })).max(500),
   tools: z.array(z.object({ id: text(130), state: z.enum(['declared', 'connected', 'unavailable']) })).max(100),
 });
 export type RuntimeCapabilities = z.infer<typeof runtimeCapabilities>;
@@ -24,19 +24,31 @@ export type AutomationCard = { name: string; createdAt: string; provisioned: boo
 export type ProjectKind = 'legacy' | 'automation';
 
 const sensitiveSegment = /^(?:\.git|\.ssh|\.wrangler|\.env(?:\..*)?|\.dev\.vars(?:\..*)?|\.npmrc|\.netrc|node_modules|id_(?:rsa|ed25519).*|.*\.(?:pem|p12|key))$/i;
-/** Read-only workspace browser. The service still has to enforce its own real filesystem boundary. */
+/** The service also enforces its own workspace boundary. */
 export function workspacePath(path: string, root = false) {
   if (!path) return root;
   return path.length <= 380 && !/[\\%\u0000-\u001f\u007f]/u.test(path) && path.split('/').every(part => !!part && part !== '.' && part !== '..' && !sensitiveSegment.test(part));
 }
 const projectPath = text(380).refine(path => workspacePath(path));
 export const automationTree = z.object({ entries: z.array(z.object({ path: projectPath, type: z.enum(['file','directory']) })).max(300), truncated: z.boolean() });
-export const automationFile = z.object({ path: projectPath, text: z.string().max(90_000), truncated: z.boolean() });
+export const sourceChange=z.discriminatedUnion('action',[
+  z.strictObject({action:z.literal('save'),revision:z.int().nonnegative(),path:projectPath,text:z.string().max(90000).refine(value=>!value.includes('\0'))}),
+  z.strictObject({action:z.literal('restore'),revision:z.int().nonnegative()}),
+]);
+export type SourceChange=z.infer<typeof sourceChange>;
+export const automationFile = z.object({ revision:z.int().nonnegative().optional(),path: projectPath, text: z.string().max(90_000), truncated: z.boolean(),
+  image:z.object({type:z.enum(['image/png','image/jpeg','image/webp']),bytes:z.int().positive().max(4000000),width:z.int().positive(),height:z.int().positive()}).optional() });
 export type AutomationTree = z.infer<typeof automationTree>;
 export type AutomationFile = z.infer<typeof automationFile>;
 
 export const permissionIdPattern = /^[a-zA-Z0-9_-]{1,100}$/;
 export const permissionDecision = z.strictObject({ decision: z.enum(['once', 'reject']) });
+export const abortDecision=z.strictObject({runId:z.uuid().optional()});
+export const retryInference=z.strictObject({requestId:z.uuid(),expectedTurn:z.int().nonnegative(),revision:z.int().nonnegative()});
+export const conversationMessage=z.strictObject({seq:z.int().positive(),id:z.uuid(),speaker:z.enum(['user','agent']),text:text(24_000),at:z.int().nonnegative().nullable()});
+export const conversationPage=z.object({messages:z.array(conversationMessage).max(8),before:z.int().positive().nullable(),source:z.enum(['runtime','replica'])});
+export type ConversationPage=z.infer<typeof conversationPage>;
+export const conversationCursor=z.string().regex(/^[1-9]\d{0,15}$/).transform(Number).pipe(z.int().positive());
 export type PermissionDecision = z.infer<typeof permissionDecision>['decision'];
 const step = z.discriminatedUnion('type', [
   z.object({ type: z.literal('message'), id: text(140), speaker: z.enum(['user','agent']), text: text(20_000) }),
@@ -49,15 +61,24 @@ export const publicationDecision=z.strictObject({action:z.enum(['publish','rollb
 export type PublicationDecision=z.infer<typeof publicationDecision>;
 export type HostingStatus={canPublish:boolean;generation:number;url?:string;current?:string;history:ArtifactVersion[]};
 export const automationSnapshot = z.object({
+  turn:z.int().nonnegative().optional(),runId:z.uuid().optional(),conversationSize:z.int().nonnegative().optional(),
+  review:z.object({revision:z.int().nonnegative(),decision:z.enum(['verified','missing_input','fix','incomplete']),checks:z.int().nonnegative()}).optional(),
+  imagesAdded:z.boolean().optional(),
+  previousRevision:z.int().nonnegative().optional(),
+  canRetry:z.boolean().optional(),
+  repository:z.enum(['blocked','synced','pending','retrying']).optional(),
+  calls:z.number().int().nonnegative().optional(),
+  inference:z.object({seconds:z.int().nonnegative(),receiving:z.boolean()}).optional(),
+  pauseReason:z.enum(['access','stalled','quota','provider','timeout','first_response_timeout','stream_idle','upstream_timeout','runner_timeout','stream_interrupted','runner_interrupted','catalog_timeout']).optional(),
   agent:z.enum(agentIds).optional(),
   revision:z.number().int().nonnegative().optional(), selected:z.uuid().optional(),versions:z.array(artifactVersion).max(6).optional(),
   build:z.object({phase:z.enum(['building','checking','ready','failed']),detail:text(240),revision:z.number()}).optional(),
   inspection:z.object({rid:z.uuid().optional(),width:z.number(),path:text(320),errors:z.number(),actions:z.number(),overflow:z.boolean()}).optional(),
   server:z.object({expires:z.number(),revision:z.number()}).optional(),
-  state: z.enum(['idle','queued','running','failed']), model: automationModelId,
+  state: z.enum(['idle','queued','running','paused','failed']), model: automationModelId,
   steps: z.array(step).max(100),
   permissions: z.array(z.object({ id: z.string().regex(permissionIdPattern), tool: text(130), scope: z.array(text(400)).max(8) })).max(20),
-  preview: z.string().max(500).optional(), error: text(300).optional(),
+  preview: z.string().max(500).optional(), error: text(300).optional(), retryPrompt:prompt.optional(),
 });
 export type AutomationSnapshot = z.infer<typeof automationSnapshot>;
 export const automationReceipt = z.object({ accepted: z.literal(true) });

@@ -12,7 +12,7 @@ npm run check:builder
 npm run dev:trial
 ```
 
-Ouvrir `http://127.0.0.1:8790`. Les appels IA nécessitent une configuration serveur ; voir [AUTOMATION.md](AUTOMATION.md). Le test du catalogue ne lance pas d’inférence. L’envoi d’une demande peut consommer jusqu’à huit appels. L’essai reste privé ; le moteur Docker local n’est pas exposé sur Internet. Ne jamais envoyer `.dev.vars`, les bases SQLite ou les liens d’aperçu au dépôt.
+Ouvrir `http://127.0.0.1:8790`. Les appels IA nécessitent une configuration serveur ; voir [AUTOMATION.md](AUTOMATION.md). Le test du catalogue ne lance pas d’inférence. L’AI Builder ne plafonne pas les appels et ne débite pas de crédits HWS. Les dépenses dépendent du compte API : configurer une limite ferme chez le fournisseur si nécessaire. L’essai reste privé ; le moteur Docker local n’est pas exposé sur Internet. Ne jamais envoyer `.dev.vars`, les bases SQLite ou les liens d’aperçu au dépôt.
 
 ## Cloudflare
 

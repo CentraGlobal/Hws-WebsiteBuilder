@@ -1,8 +1,8 @@
 /// <reference types="@cloudflare/workers-types" />
-import { z } from 'zod';
+import {principal} from '../site/accounts';
 import { HttpError, readBytes } from './http';
 
-export type AuthEnv = { DEMO_MODE?: string; HWS_RUNTIME?: string; HWS_STUDIO_ORIGIN?: string; HWS_PUBLIC_ORIGIN?: string; HWS_AUTH?: Pick<Fetcher, 'fetch'> };
+export type AuthEnv = { DEMO_MODE?: string; HWS_RUNTIME?: string; HWS_STUDIO_ORIGIN?: string; HWS_PUBLIC_ORIGIN?: string; HWS_AUTH?: Pick<Fetcher, 'fetch'>; HWS_ACCOUNTS?:string; HWS_AUTH_LOCAL_ORIGIN?:string; HWS_AUTH_LOCAL_KEY?:string; HWS_STUDIO_ONLY?:string };
 
 function secureOrigin(raw?: string) {
   if (!raw) return null;
@@ -16,6 +16,11 @@ function secureOrigin(raw?: string) {
 export function liveRuntime(env: AuthEnv) {
   if (env.HWS_RUNTIME !== 'authenticated' || !env.HWS_AUTH || env.DEMO_MODE === '1') return null;
   const studio = secureOrigin(env.HWS_STUDIO_ORIGIN);
+  if(env.HWS_STUDIO_ONLY==='1'){
+    if(!studio||env.HWS_PUBLIC_ORIGIN||env.HWS_ACCOUNTS!=='1'||
+      !/^https:\/\/hws-site-builder-staging\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.workers\.dev$/.test(studio))return null;
+    return {studio,published:null,auth:env.HWS_AUTH};
+  }
   const published = secureOrigin(env.HWS_PUBLIC_ORIGIN);
   if (!studio || !published || new URL(studio).hostname === new URL(published).hostname) return null;
   return { studio, published, auth: env.HWS_AUTH };
@@ -29,8 +34,6 @@ export function matchRuntime(url: URL, env: AuthEnv) {
   return 'closed' as const;
 }
 
-const principal = z.strictObject({ workspaceId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/), role: z.enum(['owner', 'editor', 'viewer']) });
-
 export async function authenticate(request: Request, auth: Pick<Fetcher, 'fetch'>) {
   const cookie = request.headers.get('Cookie') ?? '';
   if (!cookie || cookie.length > 8192) throw new HttpError(401, 'Connexion HWS requise.');
@@ -43,7 +46,7 @@ export async function authenticate(request: Request, auth: Pick<Fetcher, 'fetch'
     if (result.status === 401 || result.status === 403) throw new HttpError(result.status, 'Connexion HWS requise ou accès refusé.');
     throw unavailable();
   }
-  let identity: z.infer<typeof principal>;
+  let identity;
   try { identity = principal.parse(JSON.parse(new TextDecoder().decode(await readBytes(result, 4096)))); }
   catch { throw unavailable(); }
   if (identity.role === 'viewer' && !['GET', 'HEAD'].includes(request.method)) throw new HttpError(403, 'Votre rôle HWS permet uniquement la consultation.');

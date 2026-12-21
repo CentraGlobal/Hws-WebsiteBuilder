@@ -4,7 +4,7 @@ import { readBytes } from './http';
 export type CloudflareTransport = 'chat' | 'responses' | 'messages' | 'workers-run';
 export type CloudflareModel = {
   id: string; upstream: string; label: string; description: string; provider: string; task: string;
-  transport?: CloudflareTransport; tokenParameter?: 'max_tokens' | 'max_completion_tokens'; maxOutput?: number;
+  transport?: CloudflareTransport; tokenParameter?: 'max_tokens' | 'max_completion_tokens'; maxOutput?: number; contextTokens?:number;
   vision: boolean; pdf: boolean; reasoningEfforts?: ReasoningEffort[]; nativeReasoning?: 'effort' | 'object'; unavailableReason?: string;
 };
 export type CatalogSnapshot = { rows: CloudflareModel[]; fetchedAt: string };
@@ -92,6 +92,8 @@ async function unifiedModel(upstream: string, value: Row): Promise<CloudflareMod
   const isText = value.modality === 'text-generation' || task.toLowerCase() === 'text generation';
   const transport = !isText || isSafetyClassifier(value) ? undefined : formats.includes('chat-completions') ? 'chat' : formats.includes('responses') ? 'responses' : formats.includes('anthropic-messages') ? 'messages' : undefined;
   const metadata = row(value.metadata);
+  const contextTokens=[value.context_window,value.context_length,metadata.context_window,metadata.context_length]
+    .find((n):n is number=>typeof n==='number'&&Number.isSafeInteger(n)&&n>0);
   const input = Object.entries(metadata).find(([key]) => /^input[ _-]+modalities$/i.test(key))?.[1];
   const inputKinds = (typeof input === 'string' ? input : strings(input).join(' ')).toLowerCase();
   const explicitEfforts = efforts(row(metadata.reasoning_effort).supported_efforts);
@@ -99,7 +101,7 @@ async function unifiedModel(upstream: string, value: Row): Promise<CloudflareMod
   const maxOutput = typeof value.max_output_tokens === 'number' && Number.isSafeInteger(value.max_output_tokens) && value.max_output_tokens > 0 ? value.max_output_tokens : undefined;
   const provider = clean(value.author, 60) || clean(value.provider_id, 60) || upstream.split('/')[0];
   return { id: await cryptoId(upstream), upstream, label: clean(value.name, 112) || upstream, description: clean(value.description, 225), provider, task,
-    transport, maxOutput, vision: !!transport && /\bimages?\b/.test(inputKinds), pdf: !!transport && /\bpdf\b/.test(inputKinds),
+    transport, maxOutput, contextTokens, vision: !!transport && /\bimages?\b/.test(inputKinds), pdf: !!transport && /\bpdf\b/.test(inputKinds),
     ...(reasoning?.length && (transport === 'chat' || transport === 'responses') ? { reasoningEfforts: reasoning } : {}),
     ...(!transport ? { unavailableReason: isText ? 'Format texte non documenté pour le chat.' : 'Usage spécialisé, hors chat du Studio.' } : {}) };
 }

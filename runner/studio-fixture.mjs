@@ -6,7 +6,7 @@ const assignments=new Set();
 const preview='http://localhost:8802/preview';
 const outside='https://not-approved.example.com/';
 const model={id:'fixture/native-stack',label:'Modèle du runtime de recette',provider:'Recette Stage'};
-const capabilities={runtime:'Runtime simulé · recette',models:[model],tools:[{id:'webfetch',state:'declared'},{id:'MCP · playwright',state:'unavailable'}],canCreate:true};
+const capabilities={runtime:'Runtime simulé · recette',models:[model],tools:[{id:'webfetch',state:'declared'},{id:'build_project',state:'declared'},{id:'MCP · playwright',state:'unavailable'}],canCreate:true};
 const output=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(data));};
 const read=async req=>{const list=[];for await (const part of req) list.push(part);return JSON.parse(Buffer.concat(list).toString());};
 createServer(async(req,res)=>{
@@ -57,7 +57,8 @@ createServer(async(req,res)=>{
       if(!row.acked.has(input.requestId)) {
         row.steps.push({type:'message',id:input.requestId,speaker:'user',text:input.prompt});
         row.acked.add(input.requestId);
-        row.state='running'; row.permissions=[{id:'per_fixture',tool:'webfetch',scope:['https://example.org/']}];
+        row.steps.push({type:'tool',id:`read-${input.requestId}`,tool:'webfetch',state:'completed',title:'Lecture publique simulée'});
+        row.state='running'; row.permissions=[{id:'per_fixture',tool:'build_project',scope:['Compilation de recette']}];
       }
       return output(res,202,{accepted:true});
     }

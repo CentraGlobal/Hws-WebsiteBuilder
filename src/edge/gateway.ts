@@ -20,6 +20,7 @@ const gatewayCatalog = z.array(z.strictObject({
   pdf: z.boolean().optional(),
   reasoningEfforts: z.array(z.enum(reasoningEfforts)).max(reasoningEfforts.length).refine(efforts => new Set(efforts).size === efforts.length).optional(),
   buildTokenCap: z.number().int().min(1500).max(16_000).optional(),
+  contextTokens:z.int().positive().optional(),
 })).max(500).refine(models => new Set(models.map(model => model.id)).size === models.length);
 
 export type GatewayEnv = { AI_MODE?: string; AI_GATEWAY_ACCOUNT?: string; AI_GATEWAY_ID?: string; AI_GATEWAY_TOKEN?: string; AI_GATEWAY_MODELS?: string; AI_GATEWAY_DISCOVERY?: string };

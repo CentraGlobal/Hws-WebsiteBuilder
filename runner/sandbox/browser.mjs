@@ -38,12 +38,27 @@ export async function browse({assets,route,width,actions,server}) {
     }
     await page.waitForTimeout(250);
     if(new URL(page.url()).origin!==origin) throw Error('Navigation outside the project');
-    const report=await page.evaluate(()=>({title:document.title.slice(0,220),lang:document.documentElement.lang,
+    const report=await page.evaluate(()=>{
+      const images=[...document.images];
+      const sources=images.map(img=>img.currentSrc||img.src).filter(Boolean);
+      const visible=selector=>[...document.querySelectorAll(selector)].filter(node=>node.getClientRects().length&&getComputedStyle(node).visibility!=='hidden');
+      const controls=visible('a,button,input,select,[role=button]');
+      const layout={height:document.documentElement.scrollHeight,viewport:innerHeight,
+        smallTargets:controls.filter(node=>{const r=node.getBoundingClientRect();return r.width<44||r.height<44;}).length,
+        landmarks:visible('header,main,h1,h2,section,footer').slice(0,24).map(node=>{
+          const r=node.getBoundingClientRect(),style=getComputedStyle(node);
+          return {tag:node.tagName,box:[r.x,r.y,r.width,r.height].map(Math.round),font:style.fontFamily.slice(0,90),size:style.fontSize};
+        })};
+      return {title:document.title.slice(0,220),lang:document.documentElement.lang,
+       layout,
+      images:{elements:images.length,uniqueSources:new Set(sources).size,loaded:images.filter(i=>i.naturalWidth>0).length,
+        broken:images.filter(i=>i.complete&&!i.naturalWidth).length,pending:images.filter(i=>!i.complete).length},
       description:document.querySelector('meta[name="description"]')?.content.slice(0,360)??'',
       canonical:document.querySelector('link[rel="canonical"]')?.href.slice(0,400)??'',
       h1:document.querySelectorAll('h1').length,overflow:document.documentElement.scrollWidth>innerWidth,
-      controls:[...document.querySelectorAll('a,button,input,select')].slice(0,30).map(e=>[e.tagName,e.id.slice(0,65),e.innerText.slice(0,80)]),
-      text:document.body?.innerText.slice(0,3800)??'',path:location.pathname.slice(0,300)}));
+       controls:controls.slice(0,30).map(e=>[e.tagName,(e.id||'').slice(0,65),(e.innerText||e.getAttribute('aria-label')||'').slice(0,80)]),
+      text:document.body?.innerText.slice(0,3800)??'',path:location.pathname.slice(0,300)};
+    });
     return {report:{...report,width,errors:errors.slice(0,6),actions:actions.length},
       capture:(await page.screenshot({type:'jpeg',quality:60,timeout:4000})).toString('base64')};
   } finally {await browser.close();}

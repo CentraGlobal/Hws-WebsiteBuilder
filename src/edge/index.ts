@@ -1,5 +1,5 @@
 /// <reference types="@cloudflare/workers-types" />
-import { DurableObject } from 'cloudflare:workers';
+import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers';
 import { z } from 'zod';
 import { locales, siteSchema, startSite, type Draft } from '../site/document';
 import { createGeneratedProject, createProject, type ProjectInput, type ProjectCard, type ProjectSummary } from '../site/projects';
@@ -12,7 +12,8 @@ import { recordRequest } from './observability';
 import { currentPublication, draftMedia, draftMediaPrefix, draftVariant, inspectHtml, publish, renderPublished, unpublish } from './publication';
 import { getVersions, restoreVersion, saveVersion } from './versions';
 import { authenticate, liveRuntime, matchRuntime, type AuthEnv } from './runtime';
-import { addTopup, commerceMode, debit, getSubscription, revokeTopup, settle, status, updateSubscription, wallet, type SubscriptionState } from './commerce';
+import {accountRoute,authorizedRequest,identityService} from './accounts';
+import { addTopup, commerceMode, debit, developmentProjectLimit, getSubscription, revokeTopup, settle, status, updateSubscription, wallet, type SubscriptionState } from './commerce';
 import { signedEvent, stripeAction, stripeConfig, StripeClient, type StripeEnv } from './stripe';
 import { chargeIds, type Charge, type CommerceSummary } from '../site/commerce';
 import { FileRoutes, isFilesRoute } from './files';
@@ -24,22 +25,23 @@ import type { ImageProfile } from '../site/media';
 import { automationProject, automationPrompt, publicationDecision, type AutomationAvailability, type AutomationCard, type ProjectKind } from '../site/automation';
 import { changeHosting, deliverSite, hostingStatus } from './hosting';
 import { requestFingerprint } from '../site/agent';
-import { AgentRuntime, type AutomationEnv } from './automation';
+import { AgentRuntime, placementFor, type AutomationEnv } from './automation';
+import {storeMessages} from './conversations';
 
 type JobMessage = { object: string; job: string };
 const jobMessage = z.strictObject({ object: z.string().regex(/^[a-f0-9]{64}$/), job: z.uuid() });
 type StoredJob = { status: PublishJob; snapshot: Draft; origin: string; deliveries: number };
-type Env = ChatEnv & AuthEnv & StripeEnv & AutomationEnv & { ASSETS: Fetcher; WORKSPACES: DurableObjectNamespace<Workspace>; PROJECT_DIRECTORIES: DurableObjectNamespace<ProjectDirectory>; DRAFT_FILES: R2Bucket; PUBLIC_FILES: R2Bucket; PUBLISH_QUEUE: Queue<JobMessage>; HWS_COMMERCE?: string; HWS_TEST_PROJECTS?: string; HWS_TEST_LEGACY_AI?: string };
+type Env = ChatEnv & AuthEnv & StripeEnv & AutomationEnv & { ASSETS: Fetcher; WORKSPACES: DurableObjectNamespace<Workspace>; PROJECT_DIRECTORIES: DurableObjectNamespace<ProjectDirectory>; DRAFT_FILES: R2Bucket; PUBLIC_FILES: R2Bucket; PUBLISH_QUEUE: Queue<JobMessage>; HWS_COMMERCE?: string; HWS_LOCAL_MULTISITE?: string; HWS_TEST_PROJECTS?: string; HWS_TEST_LEGACY_AI?: string };
 const sessionToken = new RegExp(`(?:^|;\\s*)hws_local=(${tokenPattern})(?:;|$)`);
 const mediaRoute = new RegExp(`^/api/media/(${tokenPattern})(?:/(480))?$`);
 const revision = z.number().int().nonnegative();
 const projectApi = new RegExp(`^/api/projects/(${tokenPattern})(/.*)?$`);
-const channelPath = new RegExp(`^/api/projects/${tokenPattern}/automation/hosting$`);
 const deliveryHost = new RegExp(`^(${tokenPattern})\\.(.+)$`);
 function deliveryZone(env:Env) {
+  if(env.HWS_STUDIO_ONLY==='1')return;
   if(env.DEMO_MODE==='1' && env.HWS_RUNTIME!=='authenticated') return 'localhost';
   const live=liveRuntime(env),zone=env.HWS_AGENT_DELIVERY_ZONE;
-  if(!live||!zone||!/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/.test(zone)) return;
+  if(!live?.published||!zone||!/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/.test(zone)) return;
   if([live.studio,live.published].some(origin=>new URL(origin).hostname===zone||new URL(origin).hostname.endsWith('.'+zone))) return;
   return zone;
 }
@@ -271,9 +273,7 @@ export class Workspace extends DurableObject<Env> {
       }
       if (url.pathname === '/api/media' && request.method === 'GET') {
         const prefix = draftMediaPrefix(id);
-        // R2 supports include although this version of workers-types omits the optional field.
-        const options = { prefix, limit: maxProjectMedia, include: ['customMetadata'] };
-        const listing = await this.env.DRAFT_FILES.list(options);
+        const listing = await this.env.DRAFT_FILES.list({ prefix, limit: maxProjectMedia, include: ['customMetadata'] });
         const assets: MediaAsset[] = listing.objects.map(asset => ({ id: asset.key.slice(prefix.length), name: asset.customMetadata?.name ?? 'Image importée', bytes: asset.size, uploadedAt: asset.uploaded.toISOString() }));
         return json({ assets: assets.sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt)) });
       }
@@ -318,18 +318,34 @@ export class Workspace extends DurableObject<Env> {
   }
 }
 
-type AutomationDirectory = AutomationCard & { requestId: string; fingerprint: string };
+type AutomationDirectory = AutomationCard & { requestId: string; fingerprint: string; placement?:string };
 type DirectoryEntry = { id: string; archived: boolean } & ({ initial: ProjectInput; automation?: never } | { automation: AutomationDirectory; initial?: never });
 type Intent = { charge: Charge; nonce: string; until: number; url?: string };
 const availableProjectRoutes = new Set(['/workspace', '/draft', '/publish', '/publication', '/media', '/source', '/versions', '/review', '/build', '/build/retry', '/vision']);
 
 export class ProjectDirectory extends DurableObject<Env> {
   private stub(id: string) { return this.env.WORKSPACES.getByName(`${this.ctx.id.toString()}:${id}`); }
-  private access() { return status(this.ctx.storage.kv, commerceMode(this.env), Date.now()); }
+  private access() {
+    const access = status(this.ctx.storage.kv, commerceMode(this.env), Date.now());
+    // The local builder can hold several private drafts without granting publication.
+    if (this.env.DEMO_MODE === '1' && this.env.HWS_RUNTIME !== 'authenticated' &&
+        this.env.HWS_LOCAL_MULTISITE === '1' && access.status === 'trial') {
+      return { ...access, limit: developmentProjectLimit };
+    }
+    return access;
+  }
   canDeliver() { return status(this.ctx.storage.kv, commerceMode(this.env), Date.now(), false).canPublish; }
+  canShare(id:string){
+    return !!this.ctx.storage.kv.get<DirectoryEntry[]>('projects')?.some(p=>p.id===id&&!p.archived);
+  }
   private commercePending = false;
   private provisioning = new Set<string>();
   private get agentRuntime() { return new AgentRuntime(this.env, this.ctx.id.toString()); }
+  canRunAgent(project:string) {
+    const kv=this.ctx.storage.kv;
+    return status(kv,commerceMode(this.env),Date.now(),false).canEdit &&
+      !!kv.get<DirectoryEntry[]>('projects')?.some(p=>p.id===project&&!p.archived);
+  }
   private get legacyFixture() {
     return legacyAiFixture(this.env);
   }
@@ -364,7 +380,7 @@ export class ProjectDirectory extends DurableObject<Env> {
     const now = Date.now();
     const access = this.ctx.storage.transactionSync(() => this.access());
     const runtime = liveRuntime(this.env);
-    const config = runtime && stripeConfig(this.env);
+    const config = runtime && this.env.HWS_STUDIO_ONLY!=='1' && stripeConfig(this.env);
     const canManage = role === 'owner' && !!workspace;
     const customer = getSubscription(kv)?.customer;
     if (url.pathname === '/api/commerce' && request.method === 'GET') {
@@ -422,7 +438,7 @@ export class ProjectDirectory extends DurableObject<Env> {
       const items = kv.get<DirectoryEntry[]>('projects') ?? [];
       if (!access.canEdit || items.length >= access.limit) throw new HttpError(402, 'La limite de projets est atteinte ou votre accès a expiré.');
       const id = crypto.randomUUID();
-      const automation = { name, requestId: input.requestId, fingerprint, provisioned: false, createdAt: new Date().toISOString() };
+      const automation = { name, requestId: input.requestId, fingerprint, placement:placementFor(this.env,id),provisioned: false, createdAt: new Date().toISOString() };
       kv.put('projects', [...items, { id, archived: false, automation } satisfies DirectoryEntry]);
       return { id, automation };
     });
@@ -430,7 +446,8 @@ export class ProjectDirectory extends DurableObject<Env> {
     if (this.provisioning.has(item.id)) throw new HttpError(409, 'Cet espace de travail est déjà en préparation.');
     this.provisioning.add(item.id);
     try {
-      await this.agentRuntime.create(item.id, name, input);
+      const runtime=new AgentRuntime(this.env,this.ctx.id.toString(),item.automation.placement);
+      await runtime.create(item.id, name, input);
       this.ctx.storage.transactionSync(() => {
         const items = kv.get<DirectoryEntry[]>('projects') ?? [];
         kv.put('projects', items.map(row => row.id === item.id && row.automation ? { ...row, automation: { ...row.automation, provisioned: true } } : row));
@@ -438,7 +455,7 @@ export class ProjectDirectory extends DurableObject<Env> {
       return json({ id: item.id }, 201);
     } catch (error) {
       // The service contract guarantees those replies never accept a creation. An ambiguous transport failure is not retried automatically.
-      if (error instanceof HttpError && [422, 429].includes(error.status)) this.ctx.storage.transactionSync(() => {
+      if (error instanceof HttpError && [402, 422, 429].includes(error.status)) this.ctx.storage.transactionSync(() => {
         const items = kv.get<DirectoryEntry[]>('projects') ?? [];
         kv.put('projects', items.filter(row => row.id !== item.id || row.automation?.provisioned));
       });
@@ -484,7 +501,8 @@ export class ProjectDirectory extends DurableObject<Env> {
       }
       if (request.method === 'GET') {
         if (commerceMode(this.env)) this.ctx.storage.transactionSync(() => this.access());
-        const items = store.get<DirectoryEntry[]>('projects') ?? [];
+        const only=request.headers.get('X-HWS-Trusted-Project');
+        const items = (store.get<DirectoryEntry[]>('projects') ?? []).filter(item=>!only||item.id===only);
         const projects: ProjectCard[] = [];
         for (let index = 0; index < items.length; index += 4) {
           projects.push(...await Promise.all(items.slice(index, index + 4).map(async ({ id, archived, initial, automation }) => {
@@ -511,9 +529,10 @@ export class ProjectDirectory extends DurableObject<Env> {
     const id = match?.[1];
     const path = match?.[2];
     if (!id || !path) throw new HttpError(404, 'Projet introuvable.');
+    if(this.env.HWS_STUDIO_ONLY==='1'&&['/publish','/publication','/automation/hosting'].includes(path)&&request.method!=='GET')throw new HttpError(403,'La publication est désactivée en préproduction.');
     const item = (store.get<DirectoryEntry[]>('projects') ?? []).find(entry => entry.id === id);
     if (!item) throw new HttpError(404, 'Projet introuvable.');
-    if (commerceMode(this.env) && !['GET', 'HEAD'].includes(request.method) && !(path === '/publication' && request.method === 'DELETE')) {
+    if (commerceMode(this.env) && !['GET', 'HEAD'].includes(request.method) && path!=='/automation/abort' && !(path === '/publication' && request.method === 'DELETE')) {
       const access = this.ctx.storage.transactionSync(() => this.access());
       if (path === '/publish' && !access.canPublish) throw new HttpError(402, 'La publication nécessite un abonnement d’hébergement actif. L’aperçu reste disponible.');
       if (!access.canEdit) throw new HttpError(402, 'L’offre ou l’essai n’est plus actif. Votre brouillon est conservé.');
@@ -527,9 +546,10 @@ export class ProjectDirectory extends DurableObject<Env> {
       return json({ archived });
     }
     if (item.archived) throw new HttpError(423, 'Ce projet est archivé. Restaurez-le depuis le tableau de bord.');
+    const runtime=new AgentRuntime(this.env,this.ctx.id.toString(),item.automation?.placement);
     if (path==='/automation/hosting') {
       const zone=deliveryZone(this.env);
-      const owner=zone==='localhost'||request.headers.get('X-HWS-Trusted-Role')==='owner';
+      const owner=zone==='localhost'&&this.env.HWS_ACCOUNTS!=='1'||request.headers.get('X-HWS-Trusted-Role')==='owner';
       const canPublish=()=>!!zone&&owner&&this.access().canPublish;
       const hostKey=`channel:${id}`;
       const host=store.get<string>(hostKey);
@@ -542,18 +562,18 @@ export class ProjectDirectory extends DurableObject<Env> {
       const input=publicationDecision.parse(await readJson(request,1024));
       if(!host&&store.get(hostKey))throw new HttpError(409,'Actualisez avant de publier.');
       if(!host)store.put(hostKey,channelHost);
-      return json(await changeHosting(this.env.PUBLIC_FILES,channel,this.agentRuntime,input,()=>canPublish()&&
+      return json(await changeHosting(this.env.PUBLIC_FILES,channel,runtime,input,()=>canPublish()&&
         (store.get<DirectoryEntry[]>('projects')??[]).some(row=>row.id===id&&!row.archived)));
     }
     if (path === '/kind' && request.method === 'GET') return json({ kind: (item.automation ? 'automation' : 'legacy') satisfies ProjectKind, name:item.automation?.name ?? item.initial?.name, legacyComposer: !item.automation && this.legacyFixture });
-    if (item.automation) return this.agentRuntime.workspace(request, id, item.automation.name, path);
+    if (item.automation) return runtime.workspace(request, id, item.automation.name, path);
     // Only a deliberate first submission may start an independent agent session. Never copy or overwrite the old draft.
     if (path === '/automation/start' && request.method === 'POST') {
       const input = automationPrompt.parse(await readJson(request,96_000));
       const available = await this.agentRuntime.capabilities();
       if (!available.canStart || !available.canCreate || !available.models.some(model => model.id === input.model)) throw new HttpError(422,'Ce service ne permet pas de démarrer cet agent.');
       if ((store.get<DirectoryEntry[]>('projects') ?? []).find(entry=>entry.id===id)?.archived !== false || !this.access().canEdit) throw new HttpError(403,'Le projet n’est plus accessible.');
-      return json(await this.agentRuntime.create(id,item.initial.name,input),202);
+      return json(await this.agentRuntime.create(id,item.initial.name,input,true),202);
     }
     if (path === '/automation' || path.startsWith('/automation/')) return this.agentRuntime.workspace(request, id, item.initial.name, path);
     const thumbnail = path === '/thumbnail' && request.method === 'GET';
@@ -602,21 +622,18 @@ async function handleEditor(request: Request, url: URL, env: Env, local: boolean
   if (url.pathname === '/robots.txt') return robots();
   if (editorRoute.test(url.pathname)) return env.ASSETS.fetch(new Request(new URL('/', url), request));
   if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
-  if (url.pathname === '/api/commerce/webhook') return local ? closed() : stripeWebhook(request, env);
+  if (url.pathname === '/api/commerce/webhook') return local||env.HWS_STUDIO_ONLY==='1' ? closed() : stripeWebhook(request, env);
   if (!['GET', 'HEAD'].includes(request.method) && request.headers.get('Origin') !== url.origin) throw new HttpError(403, 'Origine de la requête non autorisée.');
+  if(url.pathname==='/api/account'||url.pathname.startsWith('/api/account/'))return accountRoute(request,env,local,
+    (workspace,id)=>env.PROJECT_DIRECTORIES.getByName(`hws:${workspace}`).canShare(id));
   const billing = commerceApi(url.pathname);
   const directory = billing || url.pathname === '/api/models' || url.pathname === '/api/automation' || url.pathname === '/api/projects' || url.pathname.startsWith('/api/projects/');
-  if (!local) {
+  if (!local||env.HWS_ACCOUNTS==='1') {
     if (!directory) throw new HttpError(404, 'Route inconnue.');
-    const live = liveRuntime(env);
-    if (!live) return closed();
-    const session = await authenticate(request, live.auth);
+    if(!local&&!liveRuntime(env))return closed();
+    const session = await authenticate(request, identityService(env,local));
     const stub = env.PROJECT_DIRECTORIES.getByName(`hws:${session.workspaceId}`);
-    if (!billing && !channelPath.test(url.pathname)) return stub.fetch(request);
-    const trusted = new Request(request);
-    trusted.headers.set('X-HWS-Trusted-Workspace', session.workspaceId);
-    trusted.headers.set('X-HWS-Trusted-Role', session.role);
-    return stub.fetch(trusted);
+    return stub.fetch(authorizedRequest(request,session,env.HWS_ACCOUNTS==='1'));
   }
   const id = request.headers.get('Cookie')?.match(sessionToken)?.[1];
   const newSession = !id && url.pathname === '/api/projects' && request.method === 'GET';
@@ -624,8 +641,8 @@ async function handleEditor(request: Request, url: URL, env: Env, local: boolean
   if (!directory) throw new HttpError(404, 'Route inconnue.');
   if (id) {
     const stub = env.PROJECT_DIRECTORIES.getByName(id);
-    if (!billing) return stub.fetch(request);
     const sanitized = new Request(request);
+    sanitized.headers.delete('X-HWS-Trusted-Project');
     sanitized.headers.delete('X-HWS-Trusted-Workspace');
     sanitized.headers.delete('X-HWS-Trusted-Role');
     return stub.fetch(sanitized);
@@ -639,9 +656,33 @@ async function handleEditor(request: Request, url: URL, env: Env, local: boolean
   return response;
 }
 
+const accessRequest=z.strictObject({scope:z.string().regex(/^[a-f0-9]{64}$/),project:z.uuid()});
+function agentAccess(env:Env,value:unknown) {
+  const input=accessRequest.parse(value);
+  return env.PROJECT_DIRECTORIES.get(env.PROJECT_DIRECTORIES.idFromString(input.scope)).canRunAgent(input.project);
+}
+export class AgentAccess extends WorkerEntrypoint<Env> {
+  allowed(input:z.infer<typeof accessRequest>){return agentAccess(this.env,input);}
+  async appendMessages(rows:unknown) {
+    if(!this.env.HWS_CONVERSATIONS)throw new Error('D1 indisponible');
+    return storeMessages(this.env.HWS_CONVERSATIONS,rows);
+  }
+}
+
 export default {
   async fetch(request, env): Promise<Response> {
     const url = new URL(request.url);
+    if(url.pathname==='/__hws_agent_access'||url.pathname==='/__hws_conversations') {
+      if(env.DEMO_MODE!=='1'||env.HWS_RUNTIME==='authenticated'||env.HWS_COMMERCE!=='trial'||url.hostname!=='127.0.0.1'||
+        request.method!=='POST'||request.headers.has('Origin')||!env.HWS_AGENT_LOCAL_TOKEN||request.headers.get('Authorization')!==`Bearer ${env.HWS_AGENT_LOCAL_TOKEN}`)return closed();
+      try {
+        if(url.pathname==='/__hws_conversations') {
+          if(!env.HWS_CONVERSATIONS)return closed();
+          return json(await storeMessages(env.HWS_CONVERSATIONS,await readJson(request,1_200_000)));
+        }
+        return json({allowed:await agentAccess(env,await readJson(request,2048))});
+      }catch{return closed();}
+    }
     const match=url.hostname.match(deliveryHost);
     if(match && match[2]===deliveryZone(env)) {
       const local=match[2]==='localhost';

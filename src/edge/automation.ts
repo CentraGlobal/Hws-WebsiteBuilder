@@ -1,10 +1,14 @@
 /// <reference types="@cloudflare/workers-types" />
 import type { z } from 'zod';
-import {retryCompilation} from '../site/automation';
+import {abortDecision,conversationCursor,conversationPage,retryCompilation,retryInference,sourceChange} from '../site/automation';
+import {replicatedPage} from './conversations';
 import { automationFile, automationPrompt, automationReceipt, automationSnapshot, automationTree, permissionDecision, permissionIdPattern, runtimeCapabilities, workspacePath, type AutomationPrompt } from '../site/automation';
-import { HttpError, json, readBytes, readJson, tokenPattern } from './http';
+import { HttpError, imageType, json, readBytes, readJson, tokenPattern } from './http';
 
 export type AutomationEnv = {
+  HWS_AGENT_POOL?:string;
+  [binding:`HWS_POOL_${string}`]:Pick<Fetcher,'fetch'>|undefined;
+  HWS_CONVERSATIONS?:D1Database;
   HWS_AGENT?: Pick<Fetcher, 'fetch'>;
   HWS_AGENT_LOCAL_ORIGIN?: string;
   HWS_AGENT_LOCAL_TOKEN?: string;
@@ -17,6 +21,15 @@ export type AutomationEnv = {
 
 const timeout = 30_000; // cold discovery may need several pages of provider metadata
 const unavailable = () => new HttpError(503, 'Le service d’agents n’est pas connecté ou ne répond pas. Aucun moteur de substitution n’a été lancé.');
+// Select only at provisioning time. The directory saves the result alongside
+// the project; a pool resize must never fork a conversation onto another runner.
+export function placementFor(env:AutomationEnv,siteId:string) {
+  if(!env.HWS_AGENT_POOL)return undefined;
+  const names=env.HWS_AGENT_POOL.split(',');
+  if(!env.HWS_AGENT||names.length>16||names.some(name=>!/^HWS_POOL_[A-Z0-9_]{1,64}$/.test(name)))throw unavailable();
+  const index=Number.parseInt(siteId.slice(0,8),16)%names.length;
+  return names[index];
+}
 function localAgentOrigin(raw?: string) {
   try {
     const url = new URL(raw ?? '');
@@ -48,27 +61,40 @@ export function browserPreview(value:string|undefined, userAgent:string, compile
 }
 
 export class AgentRuntime {
-  constructor(private readonly env: AutomationEnv, private readonly scope: string) {}
+  constructor(private readonly env: AutomationEnv, private readonly scope: string,private readonly placement?:string) {}
 
   private async request(path: string, method = 'GET', body?: unknown): Promise<Response> {
     const { env } = this;
+    if(this.placement&&!/^HWS_POOL_[A-Z0-9_]{1,64}$/.test(this.placement))throw unavailable();
+    const service=this.placement?env[this.placement as `HWS_POOL_${string}`]:env.HWS_AGENT;
+    if(this.placement&&!service)throw unavailable();
     const local = env.DEMO_MODE === '1' && env.HWS_RUNTIME !== 'authenticated' ? localAgentOrigin(env.HWS_AGENT_LOCAL_ORIGIN) : null;
     const localToken = env.HWS_AGENT_LOCAL_TOKEN?.trim();
-    if (!env.HWS_AGENT && (!local || !localToken || localToken.length < 24)) throw unavailable();
+    if (!service && (!local || !localToken || localToken.length < 24)) throw unavailable();
     // Construct an allowlisted RPC request, never pass browser headers/cookies through.
-    const request = new Request(`${env.HWS_AGENT ? 'https://hws-agent.internal' : local}${path}`, {
+    const request = new Request(`${service ? 'https://hws-agent.internal' : local}${path}`, {
       method, redirect: 'error', signal: AbortSignal.timeout(timeout),
       headers: { Accept:'application/json', 'X-HWS-Agent-Scope': this.scope,
-        ...(!env.HWS_AGENT ? { Authorization: `Bearer ${localToken}` } : {}),
+        ...(!service ? { Authorization: `Bearer ${localToken}` } : {}),
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     let result: Response;
-    try { result = await (env.HWS_AGENT ? env.HWS_AGENT.fetch(request) : fetch(request)); }
+    try { result = await (service ? service.fetch(request) : fetch(request)); }
     catch { throw unavailable(); }
     if (!result.ok) {
       await result.body?.cancel().catch(() => undefined);
       if (result.status === 404) throw new HttpError(404, 'Ressource introuvable dans ce workspace.');
+      if (result.status === 401||result.status===403)throw new HttpError(403,'Accès au projet refusé.');
+      if(path.endsWith('/retry')&&result.status===409)throw new HttpError(409,'Le projet a changé ou la demande a déjà été relancée.');
+      if(path.endsWith('/sources')) {
+        if(result.status===409)throw new HttpError(409,'Le projet a changé ou une tâche est en cours. Copiez vos modifications avant de rouvrir le fichier.');
+        if(result.status===413)throw new HttpError(413,'Le projet dépasse la limite de 2 Mo de sources.');
+        if(result.status===422)throw new HttpError(422,'Ce fichier ne peut pas être enregistré. Vérifiez le contenu et la taille.');
+      }
+      if (path.endsWith('/image')&&result.status===409)throw new HttpError(409,'Un fichier porte déjà ce nom ou une tâche est en cours. Aucun fichier remplacé.');
+      if (result.status===413)throw new HttpError(413,'Limite atteinte : 4 Mo par image et 12 Mo d’images par projet.');
+      if (result.status===415)throw new HttpError(415,'Image illisible ou trop grande. Choisissez un JPEG, PNG ou WebP non animé.');
       if (result.status === 409) throw new HttpError(409, 'Une demande est déjà en cours, ou sa réception n’a pas pu être vérifiée. Consultez l’activité avant de renvoyer.');
       if (result.status === 422) throw new HttpError(422, 'Cette demande ou ce modèle n’est pas accepté par le runtime.');
       if (result.status === 429) throw new HttpError(429, 'Le runtime est momentanément à sa limite de capacité.');
@@ -84,14 +110,16 @@ export class AgentRuntime {
     } catch { throw new HttpError(502, 'Le runtime a renvoyé une réponse inexploitable.'); }
   }
 
-  capabilities() { return this.call('/v1/capabilities', runtimeCapabilities); }
+  capabilities() { return this.call('/v1/capabilities',runtimeCapabilities); }
   snapshot(id:string) { return this.call(`/v1/workspaces/${id}`,automationSnapshot); }
   async artifact(id:string,rid:string) {
     const result=await this.request(`/v1/workspaces/${id}/artifacts/${rid}`);
     if(result.headers.get('content-type')!=='application/octet-stream') throw new HttpError(502,'Format de version invalide.');
     return readBytes(result,12_400_000);
   }
-  create(id: string, name: string, input: AutomationPrompt) { return this.call(`/v1/workspaces/${id}`, automationReceipt, 'PUT', { name, ...input }); }
+  async create(id: string, name: string, input: AutomationPrompt, historical=false) {
+    return this.call(`/v1/workspaces/${id}`, automationReceipt, 'PUT', { name, ...input,...(historical?{historical:true}:{}) });
+  }
 
   async workspace(request: Request, id: string, name: string, path: string) {
     const endpoint = `/v1/workspaces/${id}`;
@@ -102,7 +130,39 @@ export class AgentRuntime {
       const local=this.env.DEMO_MODE==='1'&&this.env.HWS_RUNTIME!=='authenticated';
       return json({ ...snapshot, name, preview:browserPreview(preview,request.headers.get('User-Agent')??'',local&&!!snapshot.selected) });
     }
-    if (request.method === 'GET' && path === '/automation/capabilities') return json(await this.call(`${endpoint}/capabilities`, runtimeCapabilities));
+    if (request.method === 'GET' && path === '/automation/capabilities') return json(await this.call(`${endpoint}/capabilities`,runtimeCapabilities));
+    if(request.method==='GET'&&path==='/automation/conversation') {
+      const before=url.searchParams.has('before')?conversationCursor.parse(url.searchParams.get('before')):Number.MAX_SAFE_INTEGER;
+      try {
+        return json(await this.call(`${endpoint}/conversation?before=${before}`,conversationPage));
+      } catch(error) {
+        // Only the directory-authorized scope and site are used; never fall
+        // back on authorization/validation errors or a missing site.
+        if(!(error instanceof HttpError)||error.status!==503||!this.env.HWS_CONVERSATIONS)throw error;
+        const copy=await replicatedPage(this.env.HWS_CONVERSATIONS,this.scope,id,before).catch(()=>null);
+        if(!copy?.messages.length)throw error;
+        return json(copy);
+      }
+    }
+    if(path==='/automation/image') {
+      const target=url.searchParams.get('path')??'';
+      if(!workspacePath(target)||target.length>220||!/\.(?:jpe?g|png|webp)$/i.test(target))throw new HttpError(422,'Chemin d’image invalide.');
+      if(request.method==='POST') {
+        const bytes=await readBytes(request,4000000);
+        const type=imageType(bytes);
+        if(!type||request.headers.get('Content-Type')!==type)throw new HttpError(415,'Choisissez une image JPEG, PNG ou WebP valide.');
+        let raw='';
+        for(let i=0;i<bytes.length;i+=16384)raw+=String.fromCharCode(...bytes.subarray(i,i+16384));
+        return json(await this.call(`${endpoint}/image`,automationReceipt,'POST',{path:target,type,data:btoa(raw)}));
+      }
+      if(request.method==='GET') {
+        const image=await this.request(`${endpoint}/image?${new URLSearchParams({path:target})}`);
+        const bytes=await readBytes(image,4000000);
+        const type=imageType(bytes);
+        if(!type)throw new HttpError(502,'Image non valide.');
+        return new Response(bytes,{headers:{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'}});
+      }
+    }
     const proof=path.match(new RegExp(`^/automation/proofs/(${tokenPattern})/(390|1440)$`));
     if (request.method==='GET' && proof) {
       const result=await this.request(`${endpoint}/proofs/${proof[1]}/${proof[2]}`);
@@ -124,11 +184,19 @@ export class AgentRuntime {
       if (file.path !== source) throw new HttpError(502, 'Le fichier renvoyé n’est pas celui demandé.');
       return json(file);
     }
+    if(request.method==='POST'&&path==='/automation/sources') {
+      const change=sourceChange.parse(await readJson(request,550000));
+      return json(await this.call(`${endpoint}/sources`,automationReceipt,'POST',change),202);
+    }
+    if(request.method==='POST'&&path==='/automation/retry') {
+      const input=retryInference.parse(await readJson(request,512));
+      return json(await this.call(`${endpoint}/retry`,automationReceipt,'POST',input),202);
+    }
     if (request.method === 'POST' && path === '/automation/prompts') {
       const input = automationPrompt.parse(await readJson(request, 96_000));
       return json(await this.call(`${endpoint}/prompts`, automationReceipt, 'POST', input), 202);
     }
-    if (request.method === 'POST' && path === '/automation/abort') return json(await this.call(`${endpoint}/abort`, automationReceipt, 'POST', {}));
+    if (request.method === 'POST' && path === '/automation/abort') return json(await this.call(`${endpoint}/abort`, automationReceipt, 'POST',abortDecision.parse(await readJson(request,512))));
     if (request.method==='POST' && path==='/automation/rebuild') return json(await this.call(`${endpoint}/rebuild`,automationReceipt,'POST',retryCompilation.parse(await readJson(request,2048))),202);
     if (request.method === 'POST' && path === '/automation/server/stop') return json(await this.call(`${endpoint}/server/stop`, automationReceipt, 'POST', {}));
     const key = path.startsWith('/automation/permissions/') ? path.slice('/automation/permissions/'.length) : '';

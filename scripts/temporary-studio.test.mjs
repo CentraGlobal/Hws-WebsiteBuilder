@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {temporaryConfigs} from './temporary-studio.mjs';
+
+const settings={HWS_CONVERSATIONS_DB_ID:'11111111-1111-4111-8111-111111111111'};
+
+test('Initialisation privée sans dépendance circulaire ni ressource de données',()=>{
+  const configs=temporaryConfigs({HWS_STAGING_ACCESS_READY:'1',HWS_STAGING_ENABLE_AI:'1'},{bootstrapOnly:true});
+  assert.deepEqual(Object.keys(configs),['bootstrap']);
+  const {bootstrap}=configs;
+  assert.equal(bootstrap.main,'../runner/cloudflare/bootstrap.mjs');
+  assert.equal(bootstrap.workers_dev,false);
+  assert.equal(bootstrap.preview_urls,false);
+  for(const key of ['routes','services','assets','vars','containers','d1_databases','r2_buckets','durable_objects'])assert.ok(!(key in bootstrap));
+  const {studio,agent,preview}=temporaryConfigs(settings);
+  assert.equal(bootstrap.name,studio.name);
+  assert.deepEqual(agent.services,[{binding:'STUDIO_ACCESS',service:bootstrap.name,entrypoint:'AgentAccess'}]);
+  assert.deepEqual(studio.services,[{binding:'HWS_AUTH',service:'hws-site-builder-auth-staging'},
+    {binding:'HWS_AGENT',service:agent.name,entrypoint:'StudioAgent'}]);
+  assert.deepEqual(preview.services,[{binding:'RENDER',service:agent.name}]);
+});
+
+test('La préproduction reste fermée par défaut, sans IA, diffusion, ni configuration locale',()=>{
+  const configs=temporaryConfigs(settings);
+  for(const config of Object.values(configs)){
+    assert.ok(config.name.startsWith('hws-site-builder-'));
+    assert.equal(config.workers_dev,false);
+    assert.equal(config.preview_urls,false);
+    assert.ok(!config.routes&&!config.queues&&!config.vars.DEMO_MODE);
+  }
+  assert.equal(configs.studio.vars.HWS_STUDIO_ONLY,'1');
+  assert.equal(configs.studio.vars.HWS_RUNTIME,'authenticated');
+  assert.equal(configs.agent.vars.AI_MODE,'off');
+  assert.equal(configs.agent.containers[0].scheduling_policy,'durable_object');
+  assert.equal(configs.agent.containers[0].images.kit.build_context,'../runner/sandbox');
+  assert.throws(()=>temporaryConfigs({}));
+  assert.throws(()=>temporaryConfigs({...settings,HWS_WORKERS_SUBDOMAIN:'other'}));
+  assert.throws(()=>temporaryConfigs({...settings,HWS_STAGING_ACCESS_READY:'true'}));
+  assert.throws(()=>temporaryConfigs({...settings,HWS_STAGING_ENABLE_AI:'yes'}));
+});
+
+test('Exposition et IA indépendantes ; la simulation ignore les options distantes',()=>{
+  const access={...settings,HWS_STAGING_ACCESS_READY:'1'};
+  const {studio,agent,preview}=temporaryConfigs(access);
+  assert.ok(studio.workers_dev&&preview.workers_dev&&!agent.workers_dev);
+  assert.equal(agent.vars.AI_MODE,'off');
+  const ai=temporaryConfigs({...settings,HWS_STAGING_ENABLE_AI:'1'});
+  assert.equal(ai.agent.vars.AI_MODE,'gateway-local');
+  assert.ok(!ai.agent.workers_dev&&!ai.preview.workers_dev&&!ai.studio.workers_dev);
+  const dry=temporaryConfigs({...access,HWS_STAGING_ENABLE_AI:'1'},{dry:true});
+  for(const config of Object.values(dry))assert.ok(!config.workers_dev&&!config.account_id);
+  assert.equal(dry.agent.vars.AI_MODE,'off');
+  assert.notEqual(dry.studio.d1_databases[0].database_id,settings.HWS_CONVERSATIONS_DB_ID);
+  assert.throws(()=>temporaryConfigs({HWS_CONVERSATIONS_DB_ID:dry.studio.d1_databases[0].database_id}));
+});

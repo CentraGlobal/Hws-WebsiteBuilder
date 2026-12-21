@@ -6,6 +6,16 @@ const delivery = 'https://sites.example.test';
 const binding = (handle: (req: Request) => Promise<Response>) => ({ fetch: handle } as NonNullable<AuthEnv['HWS_AUTH']>);
 const configured: AuthEnv = { HWS_RUNTIME: 'authenticated', HWS_STUDIO_ORIGIN: studio, HWS_PUBLIC_ORIGIN: delivery, HWS_AUTH: binding(async () => Response.json({ workspaceId: 'org_001', role: 'editor' })) };
 
+test('Studio provisoire : origine exacte, identité obligatoire et aucune origine de diffusion',()=>{
+  const origin='https://hws-site-builder-staging.validation.workers.dev';
+  const env={...configured,HWS_STUDIO_ONLY:'1',HWS_ACCOUNTS:'1',HWS_STUDIO_ORIGIN:origin,HWS_PUBLIC_ORIGIN:undefined};
+  expect(matchRuntime(new URL(origin),env)).toBe('studio');
+  expect(matchRuntime(new URL(delivery),env)).toBe('closed');
+  expect(matchRuntime(new URL(origin.replace('validation','another')),env)).toBe('closed');
+  for(const override of [{HWS_AUTH:undefined},{HWS_ACCOUNTS:'0'},{HWS_PUBLIC_ORIGIN:delivery},{DEMO_MODE:'1'},{HWS_STUDIO_ORIGIN:studio}])
+    expect(liveRuntime({...env,...override})).toBeNull();
+});
+
 test('déploiement fermé sans configuration, et séparation exacte des origines en mode authentifié', () => {
   expect(matchRuntime(new URL(studio), { DEMO_MODE: '1' })).toBe('closed');
   expect(matchRuntime(new URL('http://127.0.0.1:8787/'), { DEMO_MODE: '1' })).toBe('local');

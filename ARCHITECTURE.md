@@ -1,6 +1,25 @@
 # Architecture du SaaS HWS
 
-**Règle métier actuelle : [espace d’agents](AUTOMATION.md).** Un nouveau projet relève du runtime isolé ; il ne reçoit pas un document ou un site produit par HWS. Le reste de cette page documente **l’éditeur et la diffusion hérités**, conservés pour les projets déjà enregistrés, et non l’architecture des nouveaux sites.
+**Règle métier actuelle : [espace d’agents](AUTOMATION.md).** Un nouveau projet relève du runtime isolé ; il ne reçoit pas un document ou un site produit par HWS. Les sections qui suivent « Décision principale » concernent le parcours historique.
+
+## Phase 3 — cible native de préproduction
+
+Studio authentifié → `StudioAgent` privé → `CloudProject` par espace et site. SQLite de Durable Object conserve le travail hors des conteneurs ; D1 reçoit les conversations, R2 les médias et versions. `BuildContainer` lance le kit hors ligne. Le Worker d’aperçu séparé n’a accès qu’au rendu. Aucun serveur permanent sur le poste ou un VPS. [Configuration et validations encore requises](CLOUDFLARE.md).
+
+## AI Builder — périmètre validé en phase 1
+
+| Responsabilité | Composant | Limite |
+|---|---|---|
+| Interface et requêtes privées | `src/app` → `src/site` | Ni import du moteur, ni accès direct à SQLite. Le navigateur n’est pas la référence des droits. |
+| Contrats communs | `src/site` | Ne dépendent ni de l’interface, ni des services du Worker ou du moteur. |
+| Contrôle et routage | `src/edge/index.ts` → `ProjectDirectory` → `AgentRuntime` | L’espace et le site sont résolus côté serveur. Les conditions d’accès en mode hébergé restent à valider avec de vraies sessions. |
+| Exécution et persistance locales | `runner/local-agent.mjs` → `runner/runtime-store.mjs` | Un propriétaire local par fichier SQLite. Les actions concurrentes restent contrôlées par projet. Aucun rejeu implicite après interruption. |
+| Construction isolée | `runner/isolated.mjs` → `runner/sandbox` | Seul le contrôleur appelle Docker. Les modules internes du conteneur ne doivent pas importer le reste du dépôt. |
+| Versions | `runner/artifacts.mjs` → `src/edge/hosting.ts` | Version privée enregistrée avant publication explicite. Le nouveau parcours ne passe pas par la file de publication historique. |
+
+`npm run check` exécute TypeScript puis `scripts/check-boundaries.mjs`. Ce contrôle inspecte les imports directs déclarés dans les couches listées ; il ne certifie ni les dépendances transitives ni l’isolation réelle d’un environnement hébergé. Les tests d’intégration contrôlent les chemins exécutés. Les indispensables de production figurent dans [CLOUDFLARE.md](CLOUDFLARE.md).
+
+## Parcours historique
 
 ## Décision principale
 

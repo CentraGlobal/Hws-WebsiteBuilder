@@ -4,15 +4,12 @@ import {promisify} from 'node:util';
 import {setTimeout as pause} from 'node:timers/promises';
 import {z} from 'zod';
 import {assetPath} from './sandbox/assets.mjs';
+import {fairSlots} from './work-scheduler.mjs';
+import {proof,journey,normalizedImage} from './kit-contract.mjs';
+export {journey};
 
 const docker=promisify(execFile);
 const imageTag='hws-agent-kit:v1';
-const proof=z.object({report:z.object({title:z.string().max(220),lang:z.string().max(100),description:z.string().max(360),
-  canonical:z.string().max(400),h1:z.number().int().nonnegative(),overflow:z.boolean(),width:z.number().int(),path:z.string().max(300),
-  text:z.string().max(3800),actions:z.number().int(),controls:z.array(z.array(z.string().max(150))).max(30),errors:z.array(z.string().max(260)).max(6)}),
-  capture:z.string().max(1_800_000).startsWith('/9j/').base64()});
-export const journey=z.strictObject({width:z.number().int().min(320).max(1920),route:z.string().max(320).regex(/^\/(?!\/)[^\\\u0000-\u001f]*$/),
-  actions:z.array(z.strictObject({action:z.enum(['click','fill','press','select','hover','scroll','visible']),selector:z.string().min(1).max(200),value:z.string().max(500).default('')})).max(12)});
 
 export function validateAssets(assets) {
   if(!Array.isArray(assets)||assets.length>600) throw Error('Nombre de fichiers invalide.');
@@ -31,16 +28,17 @@ export function validateAssets(assets) {
 
 // The host never evaluates a project command. Only JSON travels across the container boundary.
 // Names are generated here, never supplied by a model. No bind mounts, network or Docker socket.
-let running=0;
+const jobs=fairSlots(2,32),renders=fairSlots(8,32);
 const containerArgs=(name)=>['run','--pull=never','--rm','--init','--name',name,'--label','hws.isolated=true','--network','none',
   '--user','1000:1000','--read-only','--security-opt','no-new-privileges','--cap-drop','ALL','--memory','2g','--memory-swap','2g',
   '--cpus','2','--pids-limit','192','--ulimit','nofile=1024:1024','--shm-size','128m','--log-driver','none',
   '--tmpfs','/job:rw,exec,nosuid,nodev,size=1024m,uid=1000,gid=1000','--tmpfs','/tmp:rw,nosuid,nodev,size=192m,uid=1000,gid=1000'];
 const remove=name=>docker('docker',['rm','-f',name],{timeout:5000}).catch(()=>{});
 async function invoke(image,input,signal,existing) {
-  signal.throwIfAborted();
-  if(running>=(input.task==='render'?10:2)) throw Error('Capacité des tâches isolées atteinte.');
-  running++;
+  const schedule=input.task==='render'?renders:jobs;
+  return schedule(signal,()=>runContainer(image,input,signal,existing));
+}
+async function runContainer(image,input,signal,existing) {
   const name=`hws-job-${randomUUID()}`;
   try {
     const args=existing?['exec','-i',existing,'node','/kit/job.mjs']:[...containerArgs(name),'-i',image];
@@ -66,7 +64,6 @@ async function invoke(image,input,signal,existing) {
     try {return JSON.parse(raw);} catch {throw Error('La sortie de la tâche est illisible.');}
   } finally {
     if(!existing) await remove(name);
-    running--;
   }
 }
 
@@ -104,8 +101,11 @@ export async function isolatedKit() {
   const image=(await docker('docker',['image','inspect','--format','{{.Id}}',imageTag],{timeout:4500})).stdout.trim();
   if(!/^sha256:[a-f0-9]{64}$/.test(image)) throw Error('Image non identifiée.');
   const {installed}=await invoke(image,{task:'catalog'},AbortSignal.timeout(10000));
-  return {image,installed,research:({url,width,actions,resources},signal)=>invoke(image,{task:'research',url,width,actions,resources},signal),
+  return {image,installed,automaticBuilds:true,research:({url,width,actions,resources,visual},signal)=>invoke(image,{task:'research',url,width,actions,resources,visual},signal),
     startNext:(files,signal)=>nextServer(image,files,signal),
+    async image({data,type},format,signal) {
+      return normalizedImage.parse(await invoke(image,{task:'image',data,type,format},signal));
+    },
     async build(files,output,signal) {
       const {assets}=await invoke(image,{task:'compile',files,output},signal);
       const bytes=validateAssets(assets);return {assets,bytes};

@@ -1,0 +1,138 @@
+import {Buffer} from 'node:buffer';
+import {createHash,randomBytes} from 'node:crypto';
+import {assetPath,mime,resolveAsset} from '../sandbox/assets.mjs';
+import {scopedAsset} from '../scoped-asset.mjs';
+import {artifactVersion} from '../../src/site/automation.ts';
+import {HttpError,imageType} from '../../src/edge/http.ts';
+import {normalizedImage,journey,proof} from '../kit-contract.mjs';
+
+const digest=data=>createHash('sha256').update(data).digest('hex');
+const root=s=>`sites/${s.scope}/${s.id}/`;
+const release=(s,id)=>`${root(s)}versions/${id}`;
+const media=(s,id)=>`${root(s)}media/${id}`;
+const binary=(data,type='application/octet-stream')=>new Response(data,{headers:{'Content-Type':type,'Cache-Control':'no-store'}});
+const missing=()=>new Response(null,{status:404,headers:{'Cache-Control':'no-store'}});
+export async function saveImage(bucket,s,files,path,result){
+  normalizedImage.parse(result);
+  const data=Buffer.from(result.data,'base64');
+  if(imageType(data)!==mime(path)||data.toString('base64')!==result.data)throw new HttpError(415,'Invalid image');
+  if(data.length>4000000||files.reduce((n,[,value])=>n+(value.bytes??0),0)+data.length>12000000)throw new HttpError(413,'Image limit');
+  const hash=digest(data);
+  await bucket.put(media(s,hash),data);
+  return {bytes:data.length,width:result.width,height:result.height,hash};
+}
+export async function sourceFiles(bucket,s,files){
+  const out=[];
+  for(const [path,value] of files){
+    if(typeof value==='string')out.push([path,value]);
+    else {
+      const object=await bucket.get(media(s,value.hash));
+      if(!object)throw Error('Missing media');
+      const data=Buffer.from(await object.arrayBuffer());
+      if(digest(data)!==value.hash)throw Error('Media mismatch');
+      out.push([path,{base64:data.toString('base64')}]);
+    }
+  }
+  return out;
+}
+export async function imageResponse(bucket,s,value){
+  const object=await bucket.get(media(s,value.hash));
+  return object?binary(object.body):missing();
+}
+
+function pack(rid,assets){
+  if(!Array.isArray(assets)||!assets.length||assets.length>600)throw Error('Invalid export');
+  const paths=new Set(),entries=[],files=[];let bytes=0;
+  for(const item of assets){
+    if(!Array.isArray(item)||item.length!==2)throw Error('Invalid asset');
+    const [path,body]=item;
+    if(!assetPath(path)||paths.has(path)||typeof body!=='string')throw Error('Invalid asset');
+    const data=Buffer.from(body,'base64');
+    if(data.toString('base64')!==body||data.length>4000000||bytes+data.length>12000000)throw Error('Invalid size');
+    entries.push({path,size:data.length,offset:bytes,digest:digest(data)});
+    files.push(data);bytes+=data.length;paths.add(path);
+  }
+  if(!paths.has('index.html'))throw Error('Missing entry');
+  const header=Buffer.from(JSON.stringify({rid,entries}));
+  if(header.length>399996)throw Error('Manifest too large');
+  const size=Buffer.alloc(4);size.writeUInt32BE(header.length);
+  return {index:{entries,start:4+header.length},bytes,body:Buffer.concat([size,header,...files])};
+}
+export async function compile({bucket,task,s,files,directory,progress,guard}){
+  const started=Date.now();
+  const input=await sourceFiles(bucket,s,files);guard();
+  const {assets}=await task({task:'compile',files:input,output:directory});guard();
+  const rid=crypto.randomUUID();
+  const bundle=pack(rid,assets),checks=[],captures=[];
+  const key=release(s,rid);
+  for(const width of [390,1440]){
+    progress(width);
+    const {report,capture}=await inspect(task,assets,{width,route:'/',actions:[]});guard();
+    if(report.errors.length||report.overflow||!report.text.trim())throw Error('Browser check failed');
+    checks.push({width,title:report.title,lang:report.lang,h1:report.h1,overflow:false});
+    captures.push({source:'preview',revision:s.version,width,jpeg:capture});
+  }
+  const meta=artifactVersion.parse({rid,checks,revision:s.version,files:assets.length,bytes:bundle.bytes,
+    duration:Date.now()-started,createdAt:new Date().toISOString()});
+  // No selected version changes until the entire immutable bundle is readable.
+  await bucket.put(key,bundle.body);
+  await bucket.put(key+'.json',JSON.stringify(bundle.index));
+  for(const c of captures)await bucket.put(`${key}.${c.width}`,Buffer.from(c.jpeg,'base64'));
+  guard();
+  return {meta,captures};
+}
+async function inspect(task,assets,options){
+  const {report,capture}=proof.parse(await task({task:'browser',assets,...journey.parse(options)}));
+  if(report.width!==options.width||report.actions!==options.actions.length||imageType(Buffer.from(capture,'base64'))!=='image/jpeg')throw Error('Invalid proof');
+  return {report,capture};
+}
+
+// Interactions run against immutable, hash-checked bytes, not the draft or a public URL.
+export async function inspectSelected(bucket,s,options,task){
+  const version=s.versions.find(v=>v.rid===s.selected&&v.revision===s.version);
+  if(!version)throw Error('Build this revision first');
+  const object=await bucket.get(release(s,version.rid));
+  if(!object||object.size>12400000)throw Error('Missing export');
+  const body=Buffer.from(await object.arrayBuffer()),start=4+body.readUInt32BE(0);
+  if(start>400000||body.length-start!==version.bytes)throw Error('Invalid length');
+  const {rid,entries}=JSON.parse(body.subarray(4,start).toString());
+  if(rid!==version.rid||entries.length!==version.files)throw Error('Invalid index');
+  let cursor=0;
+  const assets=entries.map(({path,size,offset,digest:expected})=>{
+    if(offset!==cursor||!Number.isSafeInteger(size)||size<0||size>4000000||!assetPath(path))throw Error('Invalid entry');
+    const bytes=body.subarray(start+offset,start+offset+size);
+    if(bytes.length!==size||digest(bytes)!==expected)throw Error('Asset mismatch');
+    cursor+=size;return [path,bytes.toString('base64')];
+  });
+  if(cursor!==version.bytes)throw Error('Incomplete export');
+  return inspect(task,assets,options);
+}
+export async function download(bucket,s,op){
+  const [kind,rid,width]=op.split('/');
+  if(!s.versions.some(v=>v.rid===rid))return missing();
+  const object=await bucket.get(release(s,rid)+(kind==='proofs'?`.${width}`:''));
+  return object?binary(object.body):missing();
+}
+export function newTicket(){return {key:randomBytes(24).toString('hex'),expires:Date.now()+1800000};}
+export function prefix(id,ticket){return `/__hws_preview/${id}/${ticket.key}/`;}
+export async function servePreview(req,bucket,s,id,origin){
+  if(!s?.selected||!s.ticket||s.ticket.expires<=Date.now())return missing();
+  const path=new URL(req.url).pathname,base=prefix(id,s.ticket);
+  if(!path.startsWith(base))return missing();
+  const key=release(s,s.selected),manifest=await bucket.get(key+'.json');
+  if(!manifest)return missing();
+  const {entries,start}=await manifest.json();
+  const index=new Map(entries.map(row=>[row.path,row]));
+  const file=resolveAsset(index,path.slice(base.length-1));
+  if(!file)return missing();
+  const entry=index.get(file),type=mime(file);
+  const source=origin+base;
+  const headers={'Content-Type':type,'Content-Security-Policy':`sandbox allow-scripts; default-src 'none'; script-src ${source} 'unsafe-inline'; style-src ${source} 'unsafe-inline'; img-src ${source} data:; font-src ${source} data:; connect-src ${source}; base-uri 'none'; form-action 'none'; worker-src 'none'`,
+    'Referrer-Policy':'no-referrer','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Access-Control-Allow-Origin':'*','X-Robots-Tag':'noindex, nofollow'};
+  if(req.method==='HEAD'||!entry.size)return new Response(null,{headers});
+  const object=await bucket.get(key,{range:{offset:start+entry.offset,length:entry.size}});
+  if(!object)return missing();
+  const data=Buffer.from(await object.arrayBuffer());
+  if(digest(data)!==entry.digest)return missing();
+  return new Response(scopedAsset(data,type,base,index),{headers});
+}

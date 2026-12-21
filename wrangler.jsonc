@@ -8,6 +8,7 @@
   "preview_urls": false,
   "assets": { "directory": "./dist", "binding": "ASSETS", "run_worker_first": true },
   "observability": { "enabled": true },
+  "d1_databases": [{"binding":"HWS_CONVERSATIONS","database_name":"hws-site-builder-conversations-local","database_id":"00000000-0000-4000-8000-000000000001"}],
   "durable_objects": { "bindings": [{ "name": "WORKSPACES", "class_name": "Workspace" }, { "name": "PROJECT_DIRECTORIES", "class_name": "ProjectDirectory" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Workspace"] }, { "tag": "v2", "new_sqlite_classes": ["ProjectDirectory"] }],
   "r2_buckets": [

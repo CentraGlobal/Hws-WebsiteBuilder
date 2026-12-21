@@ -29,18 +29,17 @@ export function ModelPicker({ catalog, value, disabled, caption, className, plac
 function CatalogDialog({ models, selected, build, discovery, close, choose }: { models: Option[]; selected: string; build: boolean; discovery?: Catalog['discovery']; close: () => void; choose: (id: string) => void }) {
   const [query, setQuery] = useState('');
   const [provider, setProvider] = useState('all');
-  const [onlyUsable, setOnlyUsable] = useState(false);
   const [page, setPage] = useState(1);
   const providers = useMemo(() => [...new Set(models.flatMap(model => model.provider ? [model.provider] : []))].sort((a, b) => a.localeCompare(b)), [models]);
   const term = text(query.trim());
   const allUsable = models.filter(model => usable(model, build)).length;
-  const results = useMemo(() => models.filter(model => (!onlyUsable || usable(model, build)) && (provider === 'all' || model.provider === provider)
+  const results = useMemo(() => models.filter(model => (provider === 'all' || model.provider === provider)
     && (!term || text([model.label, model.modelRef, model.provider, model.task].join(' ')).includes(term)))
-    .sort((a, b) => Number(usable(b, build)) - Number(usable(a, build)) || a.label.localeCompare(b.label, 'fr')), [models, onlyUsable, provider, term, build]);
+    .sort((a, b) => Number(usable(b, build)) - Number(usable(a, build)) || a.label.localeCompare(b.label, 'fr')), [models, provider, term, build]);
   const pages = Math.max(1, Math.ceil(results.length / pageSize));
   const current = Math.min(page, pages);
   const start = (current - 1) * pageSize;
-  function clear() { setQuery(''); setProvider('all'); setOnlyUsable(false); setPage(1); }
+  function clear() { setQuery(''); setProvider('all'); setPage(1); }
   return <Dialog title="Catalogue des modèles IA" variant="model-catalog-dialog" close={close}>
     <div className="model-catalog-panel">
       <p className="small muted">{discovery ? `${models.length} modèles · ${allUsable} compatibles avec ${build ? 'Build' : 'le chat'}. Le catalogue est lu depuis votre compte Cloudflare.` : `${models.length} modèles · ${providers.length} fournisseurs. La prise en charge des outils dépend du modèle.`}</p>
@@ -49,7 +48,6 @@ function CatalogDialog({ models, selected, build, discovery, close, choose }: { 
         <div className="search-field model-catalog-search"><Search size={16}/><input data-dialog-focus aria-label="Rechercher un modèle" type="search" placeholder="Nom, fournisseur ou identifiant…" value={query}
           onChange={event => { setQuery(event.target.value); setPage(1); }} onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }}/></div>
         <StudioSelect label="Fournisseur" value={provider} choices={[{ value: 'all', label: 'Tous les fournisseurs' }, ...providers.map(value => ({ value, label: value }))]} onChange={value => { setProvider(value); setPage(1); }}/>
-        <button type="button" className="button secondary model-use-filter" aria-pressed={onlyUsable} onClick={() => { setOnlyUsable(value => !value); setPage(1); }}>Utilisables uniquement</button>
       </div>
       <p className="small muted" aria-live="polite">{results.length === 0 ? 'Aucun modèle trouvé.' : `${start + 1}–${Math.min(start + pageSize, results.length)} sur ${results.length}`}</p>
       {results.length ? <ul className="model-catalog-list" aria-label="Modèles du compte">{results.slice(start, start + pageSize).map(model => {

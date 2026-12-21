@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Archive, ArrowRight, ArrowUpRight, Eye, Hammer, PanelTop, Pencil, TriangleAlert } from 'lucide-react';
 import type { ProjectCard } from '../site/projects';
 import { isPending } from '../site/publishing';
-import { projectsApi } from './api';
+import { automationApi,projectsApi } from './api';
 import './project-cards.css';
 
 const date = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -49,20 +49,51 @@ function Thumbnail({ id }: { id: string }) {
   </div>;
 }
 
-export function SiteCard({ project, manage }: { project: ProjectCard; manage: () => void }) {
+function AgentThumbnail({id,name}:{id:string;name:string}) {
+  const wrapper=useRef<HTMLDivElement>(null);
+  const [image,setImage]=useState<string>();
+  useEffect(()=>{
+    const controller=new AbortController();
+    let objectUrl:string|undefined;
+    const target=wrapper.current;
+    if(!target)return;
+    const observer=new IntersectionObserver(entries=>{
+      if(!entries.some(entry=>entry.isIntersecting))return;
+      observer.disconnect();
+      const api=automationApi(id);
+      void api.snapshot(controller.signal).then(async snapshot=>{
+        if(controller.signal.aborted||!snapshot.selected||!snapshot.versions?.some(v=>v.rid===snapshot.selected))return;
+        const response=await fetch(api.proof(snapshot.selected,1440),{signal:controller.signal,credentials:'same-origin'});
+        if(!response.ok||response.headers.get('content-type')?.split(';')[0]!=='image/jpeg')return;
+        const blob=await response.blob();
+        if(controller.signal.aborted)return;
+        objectUrl=URL.createObjectURL(blob);setImage(objectUrl);
+      }).catch(()=>{/* no compiled version yet: keep the placeholder */});
+    },{rootMargin:'150px'});
+    observer.observe(target);
+    return ()=>{controller.abort();observer.disconnect();if(objectUrl)URL.revokeObjectURL(objectUrl);};
+  },[id]);
+  return <div className="project-thumb" ref={wrapper}>
+    {image?<img className="project-hero-thumbnail" src={image} alt={`Aperçu de la page d’accueil : ${name}`} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={()=>setImage(undefined)}/>
+      :<div className="project-placeholder"><PanelTop size={26} aria-hidden="true"/><span>Suivre la création du site</span></div>}
+  </div>;
+}
+
+export function SiteCard({ project, manage }: { project: ProjectCard; manage?: () => void }) {
   const { id, summary, archived } = project;
   if (project.automation) {
     const { name, createdAt, provisioned } = project.automation;
     const editor = `/editor/${id}`;
     return <li className="project-card">
       <div className="project-cover"><div className="project-frame-bar"><span className="project-window" aria-hidden="true"><i/><i/><i/></span><span className="project-preview-label">AI Builder</span></div>
-        <div className="project-placeholder project-thumb"><PanelTop size={26} aria-hidden="true"/><span>{archived ? 'Projet archivé' : 'Suivre la création du site'}</span></div>
+        {!archived&&provisioned?<AgentThumbnail id={id} name={name}/>:<div className="project-placeholder project-thumb"><PanelTop size={26} aria-hidden="true"/><span>{archived?'Projet archivé':'Suivre la création du site'}</span></div>}
         {!archived && provisioned && <a className="project-preview-link" href={`${editor}?mode=preview`} aria-label={`Ouvrir l’aperçu : ${name}`}><Eye size={15}/> Aperçu</a>}
       </div>
       <div className="project-card-main"><div className="project-card-title"><h3>{name}</h3><span className="status-chip" data-tone={project.agentSite?'positive':provisioned ? 'neutral' : 'warning'}><i/>{archived ? 'Archivé' : project.agentSite?'En ligne':provisioned ? 'Brouillon' : 'Connexion à vérifier'}</span></div>
         <div className="project-card-meta"><p>Créé le <time dateTime={createdAt}>{date.format(new Date(createdAt))}</time></p>{project.agentSite&&<a className="project-live" target="_blank" rel="noopener noreferrer" href={project.agentSite}>Voir en ligne <ArrowUpRight size={15}/></a>}</div>
         <div className="project-card-actions">{!archived && <a className="button project-edit" href={editor} aria-label={`Ouvrir AI Builder : ${name}`}><Pencil size={16}/> Ouvrir AI Builder <ArrowRight size={15}/></a>}
-          <button type="button" className={archived ? 'button secondary' : 'icon-button project-archive'} aria-label={archived ? `Restaurer : ${name}` : `Archiver ${name}`} onClick={manage}>{archived ? 'Restaurer' : <Archive size={17}/>}</button>
+          {!archived&&provisioned&&<a className="icon-button" href={editor} target="_blank" rel="noopener noreferrer" title="Ouvrir dans un nouvel onglet" aria-label={`Nouvel onglet : ${name}`}><ArrowUpRight size={18}/></a>}
+          {manage&&<button type="button" className={archived ? 'button secondary' : 'icon-button project-archive'} aria-label={archived ? `Restaurer : ${name}` : `Archiver ${name}`} onClick={manage}>{archived ? 'Restaurer' : <Archive size={17}/>}</button>}
         </div>
       </div>
     </li>;
@@ -94,8 +125,9 @@ export function SiteCard({ project, manage }: { project: ProjectCard; manage: ()
       </div>
       <div className="project-card-actions">
         {!archived && summary && <a className="button project-edit" href={editor} aria-label={`Modifier le site : ${name}`}><Pencil size={16}/> Modifier le site <ArrowRight size={15}/></a>}
-        {archived ? <button type="button" className="button secondary" aria-label={`Restaurer : ${name}`} onClick={manage}>Restaurer</button>
-          : <button type="button" className="icon-button project-archive" title="Archiver" aria-label={`Archiver ${name}`} onClick={manage}><Archive size={17}/></button>}
+        {!archived&&summary&&<a className="icon-button" href={editor} target="_blank" rel="noopener noreferrer" title="Ouvrir dans un nouvel onglet" aria-label={`Nouvel onglet : ${name}`}><ArrowUpRight size={18}/></a>}
+        {manage&&(archived ? <button type="button" className="button secondary" aria-label={`Restaurer : ${name}`} onClick={manage}>Restaurer</button>
+          : <button type="button" className="icon-button project-archive" title="Archiver" aria-label={`Archiver ${name}`} onClick={manage}><Archive size={17}/></button>)}
       </div>
     </div>
   </li>;

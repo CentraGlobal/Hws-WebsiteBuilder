@@ -26,7 +26,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 320, height: 740 
     await expect(dialog.getByRole('button', { name: 'Z Image spécialisée' })).toBeDisabled();
     await query.fill('media/picture');
     await expect(dialog.getByText('1–1 sur 1')).toBeVisible();
-    await dialog.getByRole('button', { name: 'Utilisables uniquement' }).click();
+    await expect(dialog.getByRole('button', { name: 'Utilisables uniquement' })).toHaveCount(0);
+    await query.fill('absent-du-catalogue');
     await expect(dialog.getByText('Aucun modèle trouvé.')).toBeVisible();
     await dialog.getByRole('button', { name: 'Effacer les filtres' }).click();
     await query.fill('test/model-35');
