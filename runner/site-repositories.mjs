@@ -1,7 +1,7 @@
 import {createHash,sign} from 'node:crypto';
 import {workspacePath} from '../src/site/automation.ts';
 
-const org='HWS-Development';
+const org='CentraGlobal';
 const encode=value=>Buffer.from(JSON.stringify(value)).toString('base64url');
 const requireSafe=value=>{if(!value)throw Error('Repository safety check failed');};
 const sha=value=>{requireSafe(/^[a-f0-9]{40}$/.test(value));return value;};
@@ -42,19 +42,24 @@ function exportable(files,allowed) {
 
 export function siteRepositories(db,{authorize,read,canEdit}) {
   db.exec(`CREATE TABLE IF NOT EXISTS site_repos (
-    scope TEXT,project TEXT,name TEXT UNIQUE,repo INTEGER UNIQUE,branch TEXT,head TEXT,
+    scope TEXT,project TEXT,organization TEXT,name TEXT UNIQUE,repo INTEGER UNIQUE,branch TEXT,head TEXT,
     pending TEXT,pending_version INTEGER,synced INTEGER DEFAULT -1, retry INTEGER DEFAULT 0,
     PRIMARY KEY(scope,project))`);
+  // Older rows have no verified destination. Never retarget them, even if
+  // creation was still pending when the configured organization changed.
+  if(!db.prepare('PRAGMA table_info(site_repos)').all().some(column=>column.name==='organization')){
+    db.exec('ALTER TABLE site_repos ADD COLUMN organization TEXT');
+  }
   const lookup=db.prepare('SELECT * FROM site_repos WHERE scope=? AND project=?');
-  const register=db.prepare('INSERT INTO site_repos(scope,project,name) VALUES(?,?,?)');
+  const register=db.prepare('INSERT INTO site_repos(scope,project,organization,name) VALUES(?,?,?,?)');
   function create(s) {
     const suffix=createHash('sha256').update(`${s.scope}:${s.id}`).digest('hex').slice(0,24);
-    register.run(s.scope,s.id,'hws-site-'+suffix);
+    register.run(s.scope,s.id,org,'hws-site-'+suffix);
   }
   function status(s) {
     const row=lookup.get(s.scope,s.id);
     if(!row)return;
-    return !authorize?'blocked':row.synced===s.version?'synced':row.retry?'retrying':'pending';
+    return !authorize||row.organization!==org?'blocked':row.synced===s.version?'synced':row.retry?'retrying':'pending';
   }
   async function sync(row) {
     const {scope,project,name}=row;
@@ -107,12 +112,12 @@ export function siteRepositories(db,{authorize,read,canEdit}) {
   // The working copy itself is the durable outbox. Coalesce intermediate
   // writes of a running job and retry ambiguous ref updates by reading HEAD.
   const next=db.prepare(`SELECT r.* FROM site_repos r JOIN session_views v ON v.id=r.project AND v.scope=r.scope
-    WHERE r.retry<=? AND (r.repo IS NULL OR json_extract(v.view,'$.state')!='running') AND r.synced<json_extract(v.view,'$.version')
+    WHERE r.organization=? AND r.retry<=? AND (r.repo IS NULL OR json_extract(v.view,'$.state')!='running') AND r.synced<json_extract(v.view,'$.version')
     ORDER BY r.retry,r.rowid LIMIT 1`);
   let running;
   function tick() {
     if(!authorize||running)return running;
-    const row=next.get(Date.now());if(!row)return;
+    const row=next.get(org,Date.now());if(!row)return;
     running=sync(row).catch(()=>{
       db.prepare('UPDATE site_repos SET retry=? WHERE scope=? AND project=?').run(Date.now()+60000,row.scope,row.project);
     }).finally(()=>{running=undefined;});

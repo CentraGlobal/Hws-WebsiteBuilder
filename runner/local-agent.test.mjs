@@ -65,10 +65,10 @@ test('dépôts privés : politique, collision, refus des workflows et reprise ap
   let policy=null,collision=true,repo,head='a'.repeat(40),writes=0,tree,created=0;
   const files=[['index.html','Hello'],['.github/workflows/run.yml','no']];
   const authorize=async id=>async(path,method,data)=>{
-    if(path==='/orgs/HWS-Development')return {login:'HWS-Development',default_repository_permission:policy};
-    if(path==='/orgs/HWS-Development/repos') {
+    if(path==='/orgs/CentraGlobal')return {login:'CentraGlobal',default_repository_permission:policy};
+    if(path==='/orgs/CentraGlobal/repos') {
       created++;if(collision)throw Error('422');
-      return repo={id:45,full_name:'HWS-Development/'+data.name,default_branch:'main',private:data.private,visibility:'private'};
+      return repo={id:45,full_name:'CentraGlobal/'+data.name,default_branch:'main',private:data.private,visibility:'private'};
     }
     if(id!==45||!path.startsWith('/repos/'+repo.full_name))throw Error('Wrong scope');
     if(path.endsWith('/git/trees')){tree=data.tree;return {sha:'b'.repeat(40)};}
@@ -81,11 +81,36 @@ test('dépôts privés : politique, collision, refus des workflows et reprise ap
   t.after(async()=>{await repos.close();db.close();});
   const run=()=>{db.exec('UPDATE site_repos SET retry=0');return repos.tick();};
   repos.create(s);await run();assert.equal(created,0);
+  policy='read';await run();assert.equal(created,0);
   policy='none';await run();assert.equal(created,1);assert.equal(tree,undefined);
   collision=false;await run();await run();assert.equal(created,2);assert.equal(tree,undefined);
-  files.pop();await run();assert.equal(tree.length,1);await run();assert.equal(writes,1);
+  assert.equal(repo.private,true);assert.match(repo.full_name,/^CentraGlobal\/hws-site-[a-f0-9]{24}$/);
+  files.pop();await run();assert.equal(tree.length,1);
+  const parent=head;head='d'.repeat(40);await run();assert.equal(writes,0);assert.equal(repos.status(s),'retrying');
+  head=parent;await run();assert.equal(writes,1);
   assert.equal(repos.status(s),'retrying');await run();assert.equal(repos.status(s),'synced');
   assert.equal(writes,1);assert.equal(created,2);assert.equal(repos.status({...s,scope:'b'}),undefined);
+});
+
+test('dépôts privés : aucune réattribution à CentraGlobal des anciennes associations, même en attente',async()=>{
+  const db=new DatabaseSync(':memory:');
+  db.exec(`CREATE TABLE session_views(scope TEXT,id TEXT,view TEXT);
+    CREATE TABLE site_repos(scope TEXT,project TEXT,name TEXT,repo INTEGER,branch TEXT,head TEXT,
+      pending TEXT,pending_version INTEGER,synced INTEGER DEFAULT -1,retry INTEGER DEFAULT 0);
+    INSERT INTO session_views VALUES('a','old','{"version":2,"state":"idle"}');
+    INSERT INTO site_repos(scope,project,name) VALUES('a','old','hws-site-old');`);
+  let calls=0;
+  const options={authorize:async()=>{calls++;},canEdit:()=>true};
+  try{
+    for(const version of [2,3]){
+      const repos=siteRepositories(db,options);
+      try{
+        await repos.tick();assert.equal(calls,0);
+        assert.equal(repos.status({scope:'a',id:'old',version}),'blocked');
+      }finally{await repos.close();}
+      db.exec(`UPDATE site_repos SET repo=45,synced=3`);
+    }
+  }finally{db.close();}
 });
 
 test('édition privée : un seul gagnant, retour du lot de l’agent et conservation du fil',async t=>{

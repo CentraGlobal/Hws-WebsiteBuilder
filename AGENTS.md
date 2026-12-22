@@ -1,6 +1,6 @@
 # Règle métier HWS Studio
 
-Le périmètre est strictement ce dépôt. Une URL fournie dans un brief est une référence de projet client, **jamais** une autorisation de lire, modifier, importer ou déployer un autre dépôt du poste. Ne lier aucun dépôt client préexistant au SaaS. Seuls les nouveaux dépôts privés créés par l’intégration dédiée dans HWS-Development pour de nouveaux sites sont admissibles. Utiliser des données fictives autonomes pour la recette.
+Le périmètre est strictement ce dépôt. Une URL fournie dans un brief est une référence de projet client, **jamais** une autorisation de lire, modifier, importer ou déployer un autre dépôt du poste. Ne lier aucun dépôt client préexistant au SaaS. Seuls les nouveaux dépôts privés créés par l’intégration dédiée dans CentraGlobal pour de nouveaux sites sont admissibles, un dépôt par site, distinct de `CentraGlobal/Hws-WebsiteBuilder`. Utiliser des données fictives autonomes pour la recette.
 
 **Un parcours de création à la Hostinger dans un espace d’agents à la CCode.**
 
