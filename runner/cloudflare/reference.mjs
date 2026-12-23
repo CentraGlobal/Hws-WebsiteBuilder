@@ -18,7 +18,7 @@ export const referenceTools=[
 ];
 const source={type:'string',maxLength:400},path={type:'string',minLength:1,maxLength:220};
 export const importTool=['import_image','Import a client, licensed reference or search result image. JPEG/PNG/WebP/AVIF/static SVG inputs. Choose a NEW local .webp (preferred), .jpg or .png path and use it in the project.',{url:source,path}];
-export const binaryTool=['import_media','Import an authorized MP4, WebM, WOFF, WOFF2 or TTF from the client or reference. Use a NEW path with the matching extension.',{url:source,path}];
+export const binaryTool=['import_media','Import an authorized MP4, WebM, WOFF, WOFF2 or TTF from the client or reference. Use a NEW path with the matching extension. Videos up to 12 MB can be compressed automatically. Use a relative local URL in the site.',{url:source,path}];
 export class ReferenceFailure extends Error {}
 const refuse=message=>{throw new ReferenceFailure(message);};
 
@@ -97,18 +97,28 @@ export function resourceReader(signal,{request=fetch,resolve=lookup}={}){
         if(site(current.hostname)!==site(start.hostname))refuse('Redirect to another site. Ask for the final public URL.');
         continue;
       }
-      const type=res.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
-      const limit=kind==='document'?2_000_000:kind==='import'?8_000_000:4_000_000;
-      if(res.status!==200||!res.body||!kinds[kind].includes(type)||Number(res.headers.get('content-length'))>limit){
-        await res.body?.cancel();refuse(`Public resource unavailable or invalid (HTTP ${res.status}).`);
-      }
+      let type=res.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+      const genericFont=['binary','font'].includes(kind)&&type==='application/octet-stream'&&/\.(woff2?|ttf)$/i.test(current.pathname);
+      const limit=kind==='document'?2_000_000:kind==='import'?8_000_000:kind==='binary'&&type?.startsWith('video/')?12_000_000:4_000_000;
+      const length=Number(res.headers.get('content-length'));
+      const reason=res.status!==200?`HTTP ${res.status}`:!res.body?'Réponse vide':
+        !genericFont&&!kinds[kind].includes(type)?'Type de fichier non accepté':length>limit?`Fichier de ${length} octets, maximum ${limit}`:null;
+      if(reason){await res.body?.cancel();refuse(reason);}
       const chunks=[];let count=0;
       for await(const chunk of res.body){
         remaining-=chunk.byteLength;count+=chunk.byteLength;
         if(remaining<0||count>limit)refuse('Public resource too large.');
         chunks.push(chunk);
       }
-      return {url:current.href,type,body:Buffer.concat(chunks),cors:res.headers.get('access-control-allow-origin')};
+      const body=Buffer.concat(chunks);
+      if(genericFont){
+        const ext=current.pathname.split('.').at(-1).toLowerCase();
+        const magic={woff:'774f4646',woff2:'774f4632',ttf:'00010000'}[ext];
+        if(body.length<32||body.subarray(0,4).toString('hex')!==magic||
+          (ext!=='ttf'&&body.readUInt32BE(8)!==body.length))refuse('Signature ou longueur de police invalide.');
+        type=`font/${ext}`;
+      }
+      return {url:current.href,type,body,cors:res.headers.get('access-control-allow-origin')};
     }
     refuse('Too many redirects.');
   };

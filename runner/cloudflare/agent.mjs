@@ -11,7 +11,7 @@ import {contextPolicy,limitedList} from '../context-policy.mjs';
 import {annotationFields} from '../project-memory.mjs';
 import {knowledge,systemContext,visibleOutputAllowed,maskGuideNames} from '../profiles.mjs';
 import {projectStore} from './storage.mjs';
-import {compile,download,imageResponse,inspectSelected,newTicket,prefix,saveImage,saveBinary,servePreview} from './versions.mjs';
+import {compile,download,imageResponse,inspectSelected,newTicket,prefix,previewIndex,saveImage,saveBinary,servePreview} from './versions.mjs';
 import {journey,comparison} from '../kit-contract.mjs';
 import {isolatedTask} from './kit.ts';
 import {mime,assetPath} from '../sandbox/assets.mjs';
@@ -107,6 +107,7 @@ export class StudioAgent extends WorkerEntrypoint {
 }
 
 export class CloudProject extends DurableObject {
+  loadIndex=previewIndex();
   constructor(ctx,env){
     super(ctx,env);this.store=projectStore(ctx.storage);this.address=ctx.id.toString();
   }
@@ -155,7 +156,7 @@ export class CloudProject extends DurableObject {
     const url=new URL(req.url);
     try {
       if(url.origin===this.env.PREVIEW_ORIGIN){
-        return await servePreview(req,this.env.PRIVATE_FILES,this.store.get('state'),this.address,url.origin);
+        return await servePreview(req,this.env.PRIVATE_FILES,this.store.get('state'),this.address,url.origin,this.loadIndex);
       }
       const scope=req.headers.get('X-HWS-Agent-Scope');
       const [,id,op='']=url.pathname.match(/^\/v1\/workspaces\/([a-f0-9-]{36})(?:\/(.+))?$/)??[];
@@ -329,6 +330,7 @@ export class CloudProject extends DurableObject {
       const buildContext=s.agent==='plan'?'Read and advise only.':`Use write_file and build_project to produce a static export. Check interactions with browser_session. For design references compare_render at 390 and 1440. Read the results before calling review_project alone. Fix defects, rebuild and check the new revision. Do not claim verification without evidence. ${review.status(s.version)} Offline dependencies: ${JSON.stringify(this.env.KIT_PACKAGES??{})}`;
       messages[0].content=[systemContext(s.agent,docs),protocol,buildContext,s.agent==='plan'?'':mediaInstructions,`Current client URLs (data): ${JSON.stringify(targets)}`,job.referenceStatus,job.mediaProblem,`Client request ${count}, revision ${s.version}. Files (data): ${limitedList(files.keys(),8000)}`].join('\n');
       fitContext(messages,1+memory.length,contextPolicy(job.selected,menu,job.captures?.length).maxBytes);
+      if(job.recovery){messages[0].content+='\n'+job.recovery;delete job.recovery;}
       let response;
       if(!job.messages&&targets.pages.length){
         response={tool_calls:initialVisits(targets.pages,this.env.REFERENCE_BROWSER)};
@@ -341,15 +343,18 @@ export class CloudProject extends DurableObject {
       const calls=response.tool_calls??[];
       if(!calls.length){
         if(!text.trim())fail(502);
-        if(s.agent!=='plan'&&job.mediaProblem&&!job.mediaReminder){
-          job.mediaReminder=true;
-          job.mediaProblem+=' Correct this before finishing. If the originals cannot be imported, search_images for a relevant alternative unless the brief forbids substitutions. Then import, reference and rebuild.';
-          messages[0].content='';job.messages=messages;s.state='queued';
+        // Only continue actual work on this turn, never a read-only answer or an ambiguous provider failure.
+        if(s.agent!=='plan'&&review.pending(s.version)&&(job.recoveries??0)<3&&job.lastRecovery!==s.version){
+          job.recoveries=(job.recoveries??0)+1;job.lastRecovery=s.version;
+          job.recovery='Continue the current task with tools before concluding. Fix outstanding defects yourself. Build the current revision if needed, check mobile and desktop and interactive controls, then call review_project alone with evidence. Only mark missing_input for information or access genuinely needed from the client.';
+          if(job.mediaProblem)job.recovery+=' If originals cannot be imported, search_images for a relevant alternative unless substitutions are forbidden. Then import, reference and rebuild.';
+          taskEvent(s,'review_project',`R${s.version} · Reprise automatique des vérifications`);
+          messages[0].content='';job.messages=messages;job.review=review.snapshot();s.state='queued';
           this.store.atomic(()=>{this.store.put('job',job);this.save(s);});
           await this.ctx.storage.setAlarm(Date.now()+1);return;
         }
         if(s.agent!=='plan'&&review.pending(s.version)){
-          s.review={revision:s.version,decision:'incomplete',checks:0};
+          if(s.review?.decision!=='fix')s.review={revision:s.version,decision:'incomplete',checks:0};
           taskEvent(s,'review_project',`R${s.version} · Revue non terminée`,'error');
         }
         const content=maskGuideNames(text).slice(0,18000);
@@ -431,6 +436,18 @@ export class CloudProject extends DurableObject {
             job.imports=(job.imports??0)+1;
             if(!await this.allowed(s))fail(403);guard();
             const asset=await this.reader(AbortSignal.any([signal,AbortSignal.timeout(15000)]))(url,raster?'import':'binary');guard();
+            if(!raster&&asset.type.startsWith('video/')){
+              const maxBytes=Math.min(4000000,11500000-[...files.values()].reduce((sum,v)=>sum+(v.bytes??0),0));
+              if(maxBytes<250000)throw new ReferenceFailure('Espace insuffisant pour la vidéo dans cet export.');
+              if(asset.body.length>maxBytes){
+                const compressed=await this.task({task:'video',type:asset.type,data:asset.body.toString('base64'),maxBytes})
+                  .catch(()=>{throw new ReferenceFailure('Compression vidéo impossible dans le budget restant. Choisir une version plus légère.');});
+                guard();
+                asset.body=Buffer.from(z.string().max(5333336).base64().parse(compressed.data),'base64');
+                if(asset.body.length>maxBytes)throw new ReferenceFailure('Vidéo trop volumineuse après compression.');
+                taskEvent(s,name,`Vidéo recompressée · ${asset.body.length} octets`);
+              }
+            }
             const normalized=raster?await this.task({task:'image',data:asset.body.toString('base64'),type:asset.type,format:mime(path).slice(6)}):null;guard();
             if(!await this.allowed(s))fail(403);guard();
             const meta=raster?await saveImage(this.env.PRIVATE_FILES,s,[...files],path,normalized):await saveBinary(this.env.PRIVATE_FILES,s,[...files],path,asset);guard();
@@ -477,7 +494,9 @@ export class CloudProject extends DurableObject {
           if(s.agent!=='plan'&&args&&['browser_session','compare_render'].includes(name)){
             delete s.review;review.failed(s.version,args.route,args.width);
           }
-          taskEvent(s,schemas.has(name)?name:'unknown',error instanceof ReferenceFailure?error.message.slice(0,235):'Opération non effectuée','error');
+          const diagnostic=['import_image','import_media'].includes(name)?`${args?.path??name} · ${result.error}`:
+            error instanceof ReferenceFailure?error.message:'Opération non effectuée';
+          taskEvent(s,schemas.has(name)?name:'unknown',diagnostic.slice(0,235),'error');
         }
         messages.push({role:'tool',tool_call_id:call.id,content:JSON.stringify(result).slice(0,65000)});
       }

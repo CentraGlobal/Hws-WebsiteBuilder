@@ -32,6 +32,38 @@ async function image({data,type,format}) {
   }
   throw Error('Image too large');
 }
+// Large clips enter a fresh, offline media job. No external filenames, options or
+// URLs are accepted. Preserve the full duration and audio or reject the clip.
+async function video({data,type,maxBytes}){
+  if(!['video/mp4','video/webm'].includes(type)||typeof data!=='string'||data.length>16000000||
+    !Number.isSafeInteger(maxBytes)||maxBytes<250000||maxBytes>4000000)throw Error('Invalid video job');
+  const mp4=type==='video/mp4',source=Buffer.from(data,'base64');
+  const file=mp4?'clip.mp4':'clip.webm',out=mp4?'out.mp4':'out.webm';
+  await writeFile(file,source,{flag:'wx'});
+  const input=['-protocol_whitelist','file','-f',mp4?'mov':'matroska'];
+  function probe(path){
+    const result=spawnSync('ffprobe',['-v','error',...input,'-show_entries','format=duration:stream=codec_type,width,height','-of','json',path],{timeout:4500,maxBuffer:64000,encoding:'utf8'});
+    if(result.status!==0)throw Error('Unreadable video');
+    const info=JSON.parse(result.stdout);
+    const stream=info.streams.find(s=>s.codec_type==='video'),duration=Number(info.format?.duration);
+    if(!stream||!(stream.width*stream.height<=8294400)||!(duration>0&&duration<=240))throw Error('Invalid video dimensions or duration');
+    return {duration,audio:info.streams.some(s=>s.codec_type==='audio')};
+  }
+  const {duration,audio}=probe(file);
+  const rate=Math.min(3000,Math.floor(maxBytes*8*0.78/duration/1000)-(audio?80:0));
+  if(rate<90)throw Error('Video bitrate too low');
+  const args=['-nostdin','-v','error','-xerror',...input,'-threads','2','-i',file,'-map','0:v:0','-map','0:a:0?',
+    '-map_metadata','-1','-map_chapters','-1','-vf',"scale='min(1280,iw)':'min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+    '-threads','2','-pix_fmt','yuv420p',...(mp4?['-c:v','libx264','-preset','veryfast','-movflags','+faststart','-c:a','aac']:
+      ['-c:v','libvpx-vp9','-deadline','realtime','-cpu-used','6','-c:a','libopus']),
+    '-b:v',`${rate}k`,'-maxrate',`${rate}k`,'-bufsize',`${rate*2}k`,'-ac','2','-b:a','64k',out];
+  const result=spawnSync('ffmpeg',args,{timeout:90000,maxBuffer:64000});
+  if(result.status!==0||(await lstat(out)).size>maxBytes)throw Error('Compression failed');
+  const output=probe(out);
+  if(Math.abs(output.duration-duration)>0.5||audio!==output.audio)throw Error('Incomplete video');
+  return {data:(await readFile(out)).toString('base64')};
+}
+
 // A fixed, small RGB grid suppresses JPEG noise. Regional deltas are observations,
 // never a pass/fail threshold or a claim of pixel-perfect similarity.
 async function compare({reference,preview}){
@@ -128,6 +160,6 @@ async function render({route}) {
 try {
   let text='';process.stdin.setEncoding('utf8');for await (const part of process.stdin) text+=part;
   const input=JSON.parse(text);
-  const result=input.task==='compare'?await compare(input):input.task==='image'?await image(input):input.task==='research'?await research(input):input.task==='render'?await render(input):input.task==='browser'?await browse(input):input.task==='catalog'?{installed}:await compile(input);
+  const result=input.task==='video'?await video(input):input.task==='compare'?await compare(input):input.task==='image'?await image(input):input.task==='research'?await research(input):input.task==='render'?await render(input):input.task==='browser'?await browse(input):input.task==='catalog'?{installed}:await compile(input);
   process.stdout.write(JSON.stringify(result));
 } catch(error) {process.stderr.write(String(error.message).slice(-2600));process.exitCode=1;}

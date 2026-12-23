@@ -91,7 +91,7 @@ export function SiteCard({ project, manage }: { project: ProjectCard; manage?: (
       </div>
       <div className="project-card-main"><div className="project-card-title"><h3>{name}</h3><span className="status-chip" data-tone={project.agentSite?'positive':provisioned ? 'neutral' : 'warning'}><i/>{archived ? 'Archivé' : project.agentSite?'En ligne':provisioned ? 'Brouillon' : 'Connexion à vérifier'}</span></div>
         <div className="project-card-meta"><p>Créé le <time dateTime={createdAt}>{date.format(new Date(createdAt))}</time></p>{project.agentSite&&<a className="project-live" target="_blank" rel="noopener noreferrer" href={project.agentSite}>Voir en ligne <ArrowUpRight size={15}/></a>}</div>
-        <div className="project-card-actions">{!archived && <a className="button project-edit" href={editor} aria-label={`Ouvrir AI Builder : ${name}`}><Pencil size={16}/> Ouvrir AI Builder <ArrowRight size={15}/></a>}
+        <div className="project-card-actions">{!archived && <a className="button project-edit" href={editor} aria-label={`Ouvrir le Studio : ${name}`}><Pencil size={16}/> Ouvrir le Studio <ArrowRight size={15}/></a>}
           {!archived&&provisioned&&<a className="icon-button" href={editor} target="_blank" rel="noopener noreferrer" title="Ouvrir dans un nouvel onglet" aria-label={`Nouvel onglet : ${name}`}><ArrowUpRight size={18}/></a>}
           {manage&&<button type="button" className={archived ? 'button secondary' : 'icon-button project-archive'} aria-label={archived ? `Restaurer : ${name}` : `Archiver ${name}`} onClick={manage}>{archived ? 'Restaurer' : <Archive size={17}/>}</button>}
         </div>

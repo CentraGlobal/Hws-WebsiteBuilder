@@ -12,12 +12,11 @@ type Props = { api: ReturnType<typeof automationApi>; snapshot?: AutomationSnaps
 
 function VerifiedVersion({version}:{version:ArtifactVersion}) {
   return <article className="version-detail">
-    <header><strong>Révision {version.revision} · {version.checks[0]?.title || 'Sans titre'}</strong><time dateTime={version.createdAt}>{date.format(new Date(version.createdAt))}</time></header>
-    <p className="small muted">{version.files} fichiers · {(version.bytes/1_000_000).toLocaleString('fr-FR',{maximumFractionDigits:2})} Mo · {(version.duration/1000).toFixed(1)} s</p>
+    <header><strong>Version {version.revision} · {version.checks[0]?.title || 'Sans titre'}</strong><time dateTime={version.createdAt}>{date.format(new Date(version.createdAt))}</time></header>
     <ul>{version.checks.map(v=>{
       const complete=v.title.trim()&&v.lang.trim()&&v.h1===1&&!v.overflow;
       const Device=v.width<800?Smartphone:Monitor;
-      return <li key={v.width}><Device size={16}/>{v.width} px · {v.lang||'Langue absente'} · {v.h1} H1{complete?<Check size={18} aria-label="Contrôles de base réussis"/>:<TriangleAlert size={18} aria-label="Vérifications à compléter"/>}</li>;
+      return <li key={v.width}><Device size={16}/>{v.width<800?'Téléphone':'Ordinateur'} · {complete?'Contrôles de base réussis':'À vérifier'}{complete?<Check size={18}/>:<TriangleAlert size={18}/>}</li>;
     })}</ul>
   </article>;
 }
@@ -55,21 +54,21 @@ export function AgentReleases({api,snapshot,locked}:Props) {
   return <section className="agent-delivery" aria-label="Versions et hébergement">
     <header><h2>Versions et hébergement</h2><button type="button" className="icon-button" disabled={working} onClick={()=>{setError('');setRefresh(n=>n+1);}} aria-label="Actualiser les versions"><RefreshCw size={17}/></button></header>
     {error&&!decision&&<p role="alert" className="inline-error">{error}</p>}
-    <div className="delivery-state" role="status"><div><strong>{hosting?.url?'En ligne':hosting?'Site privé':'Vérification du canal…'}</strong>
+    <div className="delivery-state" role="status"><div><strong>{hosting?.url?'En ligne':hosting?'Site privé':error?'État de publication inconnu':'Vérification de la mise en ligne…'}</strong>
       {hosting?.url&&<a target="_blank" rel="noopener noreferrer" href={hosting.url}>Ouvrir la version diffusée <ArrowUpRight size={15}/></a>}</div>
       {hosting?.url&&hosting.canPublish&&<button type="button" className="button secondary" disabled={locked||working} onClick={()=>prepare('offline',hosting.history.find(item=>item.rid===hosting.current)!)}>Mettre hors ligne</button>}
     </div>
     {hosting&&!hosting.canPublish&&<p className="muted small">Aperçu privé uniquement. La diffusion nécessite un propriétaire autorisé, une offre active et un domaine configuré.</p>}
-    <h3><CloudUpload size={17}/> Version de travail</h3>
+    <h3><CloudUpload size={17}/> Votre brouillon</h3>
     {selected?<><VerifiedVersion version={selected}/>
-      <div className="proof-actions">{([390,1440] as const).map(width=><button className="button secondary" type="button" key={width} onClick={()=>{setUnavailable(false);setProof({version:selected,width});}}>{width===390?<Smartphone size={15}/>:<Monitor size={15}/>}Capture {width} px</button>)}</div>
-      {snapshot?.revision!==selected.revision?<p>Les sources ont changé. Demandez à l’agent de recompiler avant publication.</p>:!eligible&&<p>Publication en attente : vérifiez la compilation, le titre, la langue et le H1.</p>}
+      <div className="proof-actions">{([390,1440] as const).map(width=><button className="button secondary" type="button" key={width} onClick={()=>{setUnavailable(false);setProof({version:selected,width});}}>{width===390?<><Smartphone size={15}/>Vue téléphone</>:<><Monitor size={15}/>Vue ordinateur</>}</button>)}</div>
+      {snapshot?.revision!==selected.revision?<p>Vos dernières modifications ne figurent pas encore dans cet aperçu.</p>:!eligible&&<p>Le site n’est pas encore prêt à être publié. Consultez la discussion pour suivre les vérifications.</p>}
       {hosting?.canPublish&&selected.rid!==hosting.current&&<button className="button primary" type="button" disabled={!eligible||locked||working} onClick={()=>prepare('publish',selected)}>Publier cette version</button>}
-    </>:<p className="muted">{snapshot?.server?'Le serveur Next.js est un aperçu privé. La diffusion R2 accepte les exports statiques uniquement.':'Demandez à l’agent de compiler le projet. Une version apparaît après les contrôles mobile et ordinateur.'}</p>}
-    {proof&&<Dialog title={`Capture Chromium · R${proof.version.revision} · ${proof.width} px`} close={()=>setProof(undefined)} variant="proof-modal">
+    </>:<p className="muted">{snapshot?.server?'Cet aperçu est réservé aux essais et ne peut pas être publié tel quel.':'Votre première version apparaîtra ici après les vérifications sur téléphone et ordinateur.'}</p>}
+    {proof&&<Dialog title={`Version ${proof.version.revision} · ${proof.width===390?'Téléphone':'Ordinateur'}`} close={()=>setProof(undefined)} variant="proof-modal">
       {unavailable?<p role="alert">Capture indisponible pour cette version.</p>:<img alt={`Contrôle visuel à ${proof.width} pixels`} src={api.proof(proof.version.rid,proof.width)} onError={()=>setUnavailable(true)}/>}
     </Dialog>}
-    {!!hosting?.history.length&&<><h3><History size={17}/> Historique de diffusion</h3>{hosting.history.map(version=><div className="delivery-row" key={version.rid}><VerifiedVersion version={version}/>
+    {!!hosting?.history.length&&<><h3><History size={17}/> Versions publiées</h3>{hosting.history.map(version=><div className="delivery-row" key={version.rid}><VerifiedVersion version={version}/>
       {version.rid===hosting.current?<strong>Version active</strong>:hosting.canPublish&&<button type="button" className="button secondary" disabled={locked||working} onClick={()=>prepare('rollback',version)}>Restaurer en ligne</button>}</div>)}</>}
     {decision&&<Dialog title={actions[decision.action]+' ?'} close={()=>{if(!working)setDecision(undefined);}}>
       <VerifiedVersion version={decision.version}/>

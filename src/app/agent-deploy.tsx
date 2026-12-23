@@ -14,7 +14,7 @@ export function AgentDeploy({api,snapshot,disabled,refresh}:{api:ReturnType<type
     setError('');setUrl('');setPhase(0);
     const rid=snapshot.selected;
     if(!rid||snapshot.state!=='idle'||snapshot.build?.phase!=='ready'||snapshot.revision!==snapshot.versions?.find(v=>v.rid===rid)?.revision) {
-      setError('Il faut une version statique à jour, compilée et vérifiée sur mobile et ordinateur. Consultez Versions.');return;
+      setError('Votre dernier brouillon n’est pas encore prêt à être publié. Consultez Versions pour suivre les vérifications.');return;
     }
     const tab=window.open('about:blank','_blank');
     if(tab){tab.opener=null;tab.document.title='HWS · Déploiement';tab.document.body.textContent=phases[0]+'…';}
@@ -34,8 +34,13 @@ export function AgentDeploy({api,snapshot,disabled,refresh}:{api:ReturnType<type
     } catch(reason){tab?.close();setError(reason instanceof Error?reason.message:'Vérification impossible. Consultez Versions.');}
   }
   return <>
-    <button type="button" className="button primary deploy-site" disabled={disabled||!snapshot||busy} onClick={()=>void deploy()}><CloudUpload size={17}/>Déployer mon site</button>
-    {phase>=0&&<Dialog title="Déploiement du site" close={()=>{if(!busy)setPhase(-1);}}>
+    <button type="button" className="button primary deploy-site" disabled={disabled||!snapshot||busy} onClick={()=>setPhase(-2)}><CloudUpload size={17}/>Publier</button>
+    {phase===-2&&<Dialog title="Mettre votre site en ligne ?" close={()=>setPhase(-1)}>
+      <p>Les visiteurs verront cette version de votre site. Si une version est déjà en ligne, elle sera remplacée.</p>
+      <button type="button" className="button secondary" onClick={()=>setPhase(-1)}>Annuler</button>
+      <button type="button" className="button primary" disabled={disabled||!snapshot} onClick={()=>void deploy()}>Confirmer la publication</button>
+    </Dialog>}
+    {phase>=0&&<Dialog title="Mise en ligne du site" close={()=>{if(!busy)setPhase(-1);}}>
       {error?<p role="alert">{error}</p>:<><p role="status">{phases[phase]}</p><progress className="deploy-progress" value={phase+1} max={phases.length} aria-label="Progression du déploiement"/></>}
       {url&&<a href={url} target="_blank" rel="noopener noreferrer" className="button primary">Ouvrir mon site <ArrowUpRight size={16}/></a>}
     </Dialog>}

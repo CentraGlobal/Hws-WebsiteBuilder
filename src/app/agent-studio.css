@@ -202,3 +202,11 @@
   .source-footer span{display:none}
 }
 @media(max-width:385px){.agent-workbench .deploy-site{flex:1 0 100%}.agent-workbench .agent-workbench-head>.icon-button:not(a){order:0}.agent-pause>svg{display:none}}
+.agent-workbench .agent-workbench-nav:has(>button:last-child:nth-child(3)){grid-template-columns:repeat(3,minmax(0,1fr))}
+.agent-workbench .builder-caption .toggle-journal{font-size:.78rem;padding:6px 9px;gap:6px}
+.agent-workbench .agent-workbench-status .status-chip{white-space:normal;line-height:1.4}
+.studio-suggestions{display:flex;gap:6px;flex-wrap:wrap;padding:8px 0;flex:none}
+.studio-suggestions button{background:var(--studio-surface);color:var(--ink-accent);border:1px solid var(--studio-divider);border-radius:16px;padding:6px 10px;min-height:34px;font:inherit;font-size:.79rem;cursor:pointer}
+.studio-suggestions button:hover,.studio-suggestions button:focus-visible{background:var(--tint);border-color:currentColor}
+.agent-toolbar .photo-action{min-height:44px;gap:6px;font-size:.83rem;padding-inline:8px}
+@media(pointer:coarse){.studio-suggestions button{min-height:44px}}

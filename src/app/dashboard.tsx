@@ -38,6 +38,8 @@ export default function Dashboard({profile}:{profile?:Profile}) {
   const availableAgents=automation?.mode==='automation'?automation.capabilities?.agents:undefined;
   const catalogOnly=automation?.mode==='automation'&&automation.capabilities?.catalogOnly===true;
   const [model, setModel] = useState('');
+  const discovery=useRef(0);
+  const [simple,setSimple]=useState(false);
   const [prompt, setPrompt] = useState('');
   const [webDraft, setWebDraft] = useState<WebDraft>(emptyWeb);
   const legacy = automation?.mode === 'legacy-fixture';
@@ -74,13 +76,23 @@ export default function Dashboard({profile}:{profile?:Profile}) {
     setView(next); setSearch(''); setNote('');
   };
   function loadModels() {
+    const attempt=++discovery.current;setSimple(false);
     setCatalog(undefined); setAutomation(undefined); setModelError(''); setModel('');setAgent('build');
     void projectsApi.automation().then(async data => {
+      if(attempt!==discovery.current)return;
       setAutomation(data);
-      if (data.mode === 'legacy-fixture') { setCatalog(await projectsApi.models()); return; }
+      if (data.mode === 'legacy-fixture') { const models=await projectsApi.models();if(attempt===discovery.current)setCatalog(models);return; }
       const ready = !!(data.capabilities?.canCreate||data.capabilities?.catalogOnly) && !!data.capabilities.models.length;
-      setCatalog(agentCatalog(data.capabilities,ready));
-    }).catch(error => setModelError(error instanceof Error ? error.message : 'Catalogue indisponible.'));
+      const catalog=agentCatalog(data.capabilities,ready);setCatalog(catalog);
+      const caps=data.capabilities;
+      if(!caps?.canCreate||caps.catalogOnly)return;
+      const choices=catalog.models.filter(m=>m.available&&m.build!==false);
+      const preferred=choices.find(m=>caps.models.some(c=>c.id===m.id&&c.localTest))??choices.find(m=>m.id==='openai/gpt-6.2-sol')??(choices.length===1?choices[0]:undefined);
+      if(!preferred)return;
+      setModel(preferred.id);
+      if(caps.agents?.includes('hws-web-architect'))setAgent('hws-web-architect');
+      setSimple(caps.generationMode==='provider');
+    }).catch(error => {if(attempt===discovery.current)setModelError(error instanceof Error ? error.message : 'Catalogue indisponible.');});
   }
   const openCreate = () => { setActionError(''); setPrompt(''); setWebDraft(emptyWeb); requestKey.current = undefined; setDialog('create'); loadModels(); };
   const close = () => { if (!pending.current) setDialog(null); };
@@ -95,7 +107,7 @@ export default function Dashboard({profile}:{profile?:Profile}) {
     event.preventDefault();
     if(catalogOnly)return;
     const data = new FormData(event.currentTarget);
-    const name = String(data.get('name') ?? '').trim();
+    const name = String(data.get('name') ?? '').trim() || (legacy?'':`Mon site ${(projects?.length??0)+1}`);
     if (!name) { setActionError('Entrez un nom pour votre site.'); return; }
     const selection = catalog?.models.find(item => item.id === model && item.available && item.build !== false);
     if (!selection || prompt.trim().length < minimum) { setActionError('Choisissez un modèle actif et écrivez une consigne.'); return; }
@@ -169,27 +181,30 @@ export default function Dashboard({profile}:{profile?:Profile}) {
     </div>
     {dialog === 'create' && <Dialog title="Créer un site" close={close} variant="creation-dialog">
       <form className="dialog-form generation-form" onSubmit={create}>
-        <label className="form-label">Nom du site<input name="name" data-dialog-focus required maxLength={48} disabled={busy} placeholder="Ex. : Mon entreprise"/></label>
+        <label className="form-label">{legacy?'Prompt complet':'Décrivez votre site'}<textarea data-dialog-focus aria-label={legacy?'Prompt complet':'Décrivez votre site · Prompt complet'} value={prompt} rows={7} minLength={minimum} maxLength={maximum} required disabled={busy} onChange={event => { setPrompt(event.target.value); if (webDraft.mode === 'link') setWebDraft(emptyWeb); }} placeholder="Ex. : Crée un site pour mon riad à Fès avec une galerie et une page de contact."/></label>
+        {simple&&<button type="button" className="button quiet" onClick={()=>setSimple(false)}>Personnaliser le nom et les options IA · {catalog?.models.find(m=>m.id===model)?.label}</button>}
+        <div hidden={simple||!automation}>
+        <label className="form-label">Nom du site{!legacy&&' (facultatif)'}<input name="name" required={legacy} maxLength={48} disabled={busy} placeholder="Ex. : Mon entreprise"/></label>
         <AgentPicker caption="Agent" available={availableAgents} value={agent} change={setAgent} disabled={busy}/>
         {agent==='plan'&&<p className="small muted">Plan ouvre le projet en lecture seule. Passez à Build ou HWS Web Architect pour créer les fichiers.</p>}
         <ModelPicker caption="Modèle IA" catalog={catalog} value={model} onChange={setModel} disabled={busy} build
           placeholder={hasBuildModel ? 'Choisir un modèle IA' : modelError ? 'Catalogue indisponible' : catalog ? 'Aucun modèle actif' : 'Chargement des modèles…'}/>
-        {!catalog && !modelError && <p role="status" className="generation-model-note">Chargement des modèles IA…</p>}
+        </div>
+        {!catalog && !modelError && <p role="status" className="generation-model-note">Préparation du Studio…</p>}
         {modelError && <div><p role="alert" className="inline-error">{modelError}</p><button className="button secondary" type="button" onClick={loadModels}>Réessayer</button></div>}
         {catalog?.state === 'inactive' && <div className="generation-model-note"><p>{legacy ? 'Les API IA ne sont pas activées. Vous pouvez préparer votre prompt ; aucun site de démonstration ne sera créé à sa place.'
-          : automation?.mode === 'automation' && !automation.capabilities ? 'Service d’agents non connecté. Aucun site de substitution ne sera créé.' : 'Aucun modèle ou espace de travail disponible sur le service d’agents.'}</p>{!legacy && <button type="button" className="button quiet" onClick={loadModels}>Vérifier la connexion</button>}</div>}
-        <label className="form-label">Prompt complet<textarea value={prompt} rows={7} minLength={minimum} maxLength={maximum} required disabled={busy} onChange={event => { setPrompt(event.target.value); if (webDraft.mode === 'link') setWebDraft(emptyWeb); }} placeholder="Décrivez le public, les pages, le style et le résultat que vous souhaitez."/></label>
+          : 'La création est temporairement indisponible. Votre description reste dans ce formulaire.'}</p>{!legacy && <button type="button" className="button quiet" onClick={loadModels}>Vérifier la connexion</button>}</div>}
         {legacy && <WebSourceFields prompt={prompt} value={webDraft} available={webReady} disabled={busy} change={next => { setWebDraft(next); setActionError(''); }}/>}
-        <p className="generation-prompt-hint"><span>{legacy ? 'Le build commencera dans le Studio.' : 'La consigne est transmise telle quelle au modèle choisi.'}</span><span>{prompt.length.toLocaleString('fr-FR')} / {maximum.toLocaleString('fr-FR')}</span></p>
+        <p className="generation-prompt-hint"><span>Vous pourrez ajuster le brouillon avant de le publier.</span><span>{prompt.length.toLocaleString('fr-FR')} / {maximum.toLocaleString('fr-FR')}</span></p>
         {catalogOnly&&<p role="status" className="generation-model-note">Cloudflare · {catalog?.models.length} modèles détectés. La génération est désactivée en préproduction.</p>}
         {!catalogOnly&&automation?.mode==='automation'&&automation.capabilities?.generationMode==='provider'&&<p className="small muted">{automation.capabilities.models.find(m=>m.id===model)?.localTest
           ? 'Essai local gratuit · Texte et code, sans analyse des images.'
-          : <>{automation.capabilities.models.find(m=>m.id===model)?.vision?'Les captures du site et des références peuvent être transmises au modèle sélectionné. ':''}Aucun plafond HWS. Les appels peuvent être facturés selon les conditions et limites de l’API du modèle.</>}</p>}
+          : <>{automation.capabilities.models.find(m=>m.id===model)?.vision?'Des captures de votre site et de vos références peuvent être envoyées à l’IA. ':''}Aucun plafond HWS. L’utilisation de l’IA peut être facturée selon les tarifs du fournisseur.</>}</p>}
         {actionError && <p className="inline-error" role="alert">{actionError}</p>}
-        <button className="button primary" type="submit" disabled={catalogOnly || busy || !model || !!webIssue || prompt.trim().length < minimum}>{busy ? 'Ouverture…' : legacy ? 'Démarrer la génération' : 'Démarrer l’agent'}<ArrowRight size={16}/></button>
+        <button className="button primary" type="submit" disabled={catalogOnly || busy || !model || !!webIssue || prompt.trim().length < minimum}>{busy ? 'Ouverture…' : legacy ? 'Démarrer la génération' : simple?'Créer mon site':'Démarrer l’agent'}<ArrowRight size={16}/></button>
       </form>
     </Dialog>}
-    {dialog === 'help' && <Dialog title="Utiliser HWS Studio" close={close}><ol className="help-list"><li>Choisissez un modèle déclaré par le service d’agents et décrivez votre site.</li><li>Suivez son activité et naviguez dans les fichiers et l’aperçu du projet lorsqu’il est disponible.</li><li>La mise en ligne est distincte de l’aperçu.</li></ol></Dialog>}
+    {dialog === 'help' && <Dialog title="Utiliser HWS Studio" close={close}><ol className="help-list"><li>Décrivez votre site. Vous pouvez personnaliser les options proposées avant de lancer la création.</li><li>Suivez son activité et naviguez dans les fichiers et l’aperçu du projet lorsqu’il est disponible.</li><li>La mise en ligne est distincte de l’aperçu.</li></ol></Dialog>}
   {dialog && typeof dialog === 'object' && <Dialog title={dialog.archived ? 'Restaurer le projet ?' : 'Archiver le projet ?'} close={close}>
       <p className="muted">{dialog.archived ? 'Le projet redevient modifiable et revient dans vos sites actifs.' : 'Le projet disparaît des sites actifs et son édition est verrouillée. Archiver ne met pas le site public hors ligne.'}</p>
       {actionError && <p role="alert" className="inline-error">{actionError}</p>}

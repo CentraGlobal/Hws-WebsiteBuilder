@@ -11,7 +11,7 @@ import preview from './cloudflare/preview.mjs';
 import {chromium} from 'playwright';
 import {authorize,destinations,resourceReader,renderReference} from './cloudflare/reference.mjs';
 import {mediaIssue,searchImages} from './cloudflare/media.mjs';
-import {saveBinary,servePreview} from './cloudflare/versions.mjs';
+import {previewIndex,saveBinary,servePreview} from './cloudflare/versions.mjs';
 
 const reference='https://hotel.example.org/';
 const prompt=`Référence fictive ${reference} avec mes photos du jardin.`;
@@ -47,6 +47,18 @@ test('Références : domaines variables, médias du brief ou observés, adresses
   assert.equal(requests,0);
   await assert.rejects(resourceReader(signal,{request,resolve:async()=>['93.184.216.34']})(reference,'document'),/Redirect/);
   assert.equal(requests,1);
+});
+
+test('Médias : polices génériques contrôlées et clips de plus de 4 Mo admis pour compression',async()=>{
+  const signal=AbortSignal.timeout(5000);
+  const read=(body,type='application/octet-stream')=>resourceReader(signal,{resolve:async()=>['93.184.216.34'],request:async()=>new Response(body,{headers:{'Content-Type':type,'Content-Length':String(body.length)}})});
+  const font=Buffer.alloc(64);font.write('wOF2');font.writeUInt32BE(font.length,8);
+  for(const kind of ['font','binary'])assert.equal((await read(font)(reference+'titre.woff2',kind)).type,'font/woff2');
+  await assert.rejects(read(font)(reference+'titre.woff','binary'),/Signature/);
+  await assert.rejects(read(Buffer.alloc(64))(reference+'titre.woff2','binary'),/Signature/);
+  const video=Buffer.alloc(8095982);
+  assert.equal((await read(video,'video/mp4')(reference+'intro.mp4','binary')).body.length,video.length);
+  await assert.rejects(read(video,'font/woff2')(reference+'titre.woff2','binary'),/maximum 4000000/);
 });
 
 test('Chromium : lecture du CSS, interaction, page partielle et capture mobile sur une page fictive',async()=>{
@@ -94,6 +106,20 @@ test('Média binaire : stockage privé, type falsifié refusé et lecture vidéo
   const store={get:async key=>key.endsWith('.json')?{json:async()=>({entries:[{path:'intro.mp4',size:64,offset:0,digest:meta.hash}],start:0})}:{arrayBuffer:async()=>body}};
   const reply=await servePreview(new Request('https://preview.example.org/__hws_preview/test/demo/intro.mp4',{headers:{Range:'bytes=4-7'}}),store,state,'test','https://preview.example.org');
   assert.equal(reply.status,206);assert.equal(await reply.text(),'ftyp');
+});
+
+test('Aperçu : un index pour 20 lectures concurrentes, contrôles à chaque accès et rotation de version',async()=>{
+  let reads=0;
+  const load=previewIndex(),origin='https://preview.example.test';
+  const state={scope:'a',id:'b',selected:'v1',ticket:{key:'first',expires:Date.now()+30000}};
+  const bucket={async get(){reads++;return {json:async()=>({entries:[{path:'index.html',size:5}],start:0})};}};
+  const view=async(key='first')=>(await servePreview(new Request(`${origin}/__hws_preview/test/${key}/index.html`,{method:'HEAD'}),bucket,state,'test',origin,load)).status;
+  assert.deepEqual(await Promise.all(Array.from({length:20},()=>view())),Array(20).fill(200));
+  assert.equal(reads,1);
+  state.ticket.expires=0;assert.equal(await view(),404);
+  state.ticket={key:'second',expires:Date.now()+30000};state.selected='v2';
+  assert.equal(await view(),404);assert.equal(reads,1);
+  assert.equal(await view('second'),200);assert.equal(reads,2);
 });
 
 test('Cloudflare : aucune commande du moteur ni cookie via le Worker des aperçus',async()=>{
@@ -151,7 +177,9 @@ test('Cloudflare local : Durable Object, alarme, D1, R2, compilation, restaurati
   assert.equal((await send('','PUT',input)).status,202);
   assert.equal((await send('','GET',undefined,'b'.repeat(64))).status,404);
   const first=await settle();assert.equal(first.state,'idle');assert.equal(first.build?.phase,'ready');
-  assert.equal(first.calls,2);assert.equal(first.revision,2);
+  assert.equal(first.calls,4);assert.equal(first.revision,2);
+  assert.equal(first.review.decision,'verified');
+  assert.equal(first.steps.filter(s=>s.title?.includes('Reprise automatique')).length,1);
   const url=new URL(first.preview);assert.equal(url.origin,'https://preview.example.test');
   assert.match(await (await send(url.pathname)).text(),/Initial/);
   assert.equal((await send(`/proofs/${first.selected}/390`)).status,200);

@@ -136,14 +136,31 @@ export async function download(bucket,s,op){
 }
 export function newTicket(){return {key:randomBytes(24).toString('hex'),expires:Date.now()+1800000};}
 export function prefix(id,ticket){return `/__hws_preview/${id}/${ticket.key}/`;}
-export async function servePreview(req,bucket,s,id,origin){
+// One immutable release index per live CloudProject. Share simultaneous reads,
+// never the ticket, response headers or file bodies.
+export function previewIndex(){
+  let current;
+  return async (bucket,key)=>{
+    if(current?.key===key)return current.pending;
+    const pending=(async()=>{
+      const manifest=await bucket.get(key+'.json');
+      if(!manifest)return null;
+      const {entries,start}=await manifest.json();
+      return {index:new Map(entries.map(row=>[row.path,row])),start};
+    })();
+    current={key,pending};
+    let result;
+    try{return result=await pending;}
+    finally{if(!result&&current?.pending===pending)current=undefined;}
+  };
+}
+export async function servePreview(req,bucket,s,id,origin,loadIndex=previewIndex()){
   if(!s?.selected||!s.ticket||s.ticket.expires<=Date.now())return missing();
   const path=new URL(req.url).pathname,base=prefix(id,s.ticket);
   if(!path.startsWith(base))return missing();
-  const key=release(s,s.selected),manifest=await bucket.get(key+'.json');
+  const key=release(s,s.selected),manifest=await loadIndex(bucket,key);
   if(!manifest)return missing();
-  const {entries,start}=await manifest.json();
-  const index=new Map(entries.map(row=>[row.path,row]));
+  const {index,start}=manifest;
   const file=resolveAsset(index,path.slice(base.length-1));
   if(!file)return missing();
   const entry=index.get(file),type=mime(file);

@@ -90,6 +90,9 @@ export class TestProject extends CloudProject {
       }
       return {content:'Contrôles terminés.'};
     }
+    if(messages.findLast(m=>m.role==='user')?.content==='Recette'&&messages[0].content.includes('Continue the current task')){
+      return {tool_calls:[call('review_project',{revision:2,checks:[{requirement:'Titre',status:'verified',evidence:'Test sur les deux largeurs'}]})]};
+    }
     if(messages.at(-1).role==='tool')return {content:'Opérations terminées.'};
     if(messages.at(-1).content==='arrêt'){
       await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));

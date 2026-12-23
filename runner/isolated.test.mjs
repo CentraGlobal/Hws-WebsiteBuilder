@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {isolatedKit,validateAssets,journey} from './isolated.mjs';
 import {browsePublicPage} from './public-page.mjs';
 import {readFile} from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
 import {chromium} from 'playwright';
 const kit=await isolatedKit();
 const signal=()=>AbortSignal.timeout(130000);
@@ -33,6 +34,17 @@ test('images : refus des octets invalides ou du type falsifié',async()=>{
   await assert.rejects(kit.image({data:Buffer.from(script).toString('base64'),type:'image/svg+xml'},'webp',signal()));
 });
 const fixture=(build,deps)=>['package.json',JSON.stringify({private:true,scripts:{build,prebuild:'exit 31',postinstall:'exit 32'},dependencies:deps})];
+test('MP4 : recompression hors ligne puis décodage dans le navigateur du projet',async()=>{
+  const clip=execFileSync('docker',['run','--rm','--pull=never','--network','none','--entrypoint','ffmpeg','hws-agent-kit:v1',
+    '-v','error','-f','lavfi','-i','testsrc2=size=640x360:rate=24','-t','9','-c:v','libx264','-threads','2','-preset','ultrafast','-crf','0',
+    '-movflags','frag_keyframe+empty_moov','-f','mp4','pipe:1'],{maxBuffer:15000000,timeout:25000});
+  assert.ok(clip.length>4000000&&clip.length<=12000000,`Fixture size: ${clip.length}`);
+  const {data}=await kit.video({type:'video/mp4',data:clip.toString('base64'),maxBytes:2000000},signal());
+  assert.ok(Buffer.from(data,'base64').length<=2000000);
+  const html=Buffer.from('<h1>Rivage</h1><video muted width="320" height="180" src="/intro.mp4"></video>').toString('base64');
+  const {report}=await kit.inspect([['index.html',html],['intro.mp4',data]],{width:390,route:'/',actions:[]},signal());
+  assert.equal(report.images.videos,1);assert.equal(report.images.failedVideos,0);
+});
 test('Vite : police WOFF2 et vidéo WebM réelles dans Chromium hors ligne',async()=>{
   const browser=await chromium.launch({timeout:10000});
   let video;

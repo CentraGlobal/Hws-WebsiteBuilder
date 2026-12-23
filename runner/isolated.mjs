@@ -103,6 +103,7 @@ export async function isolatedKit() {
   const {installed}=await invoke(image,{task:'catalog'},AbortSignal.timeout(10000));
   return {image,installed,automaticBuilds:true,research:({url,width,actions,resources,visual},signal)=>invoke(image,{task:'research',url,width,actions,resources,visual},signal),
     compare:(reference,preview,signal)=>invoke(image,{task:'compare',reference,preview},signal),
+    video:({data,type,maxBytes},signal)=>invoke(image,{task:'video',data,type,maxBytes},signal),
     startNext:(files,signal)=>nextServer(image,files,signal),
     async image({data,type},format,signal) {
       return normalizedImage.parse(await invoke(image,{task:'image',data,type,format},signal));
