@@ -33,6 +33,9 @@ test('La préproduction reste fermée par défaut, catalogue seul sur le moteur 
   assert.deepEqual(configs.agent.ai,{binding:'AI'});
   for(const worker of [configs.studio,configs.preview,configs.auth])assert.ok(!worker.ai);
   assert.equal(configs.agent.vars.AI_MODE,'workers-ai-catalog');
+  assert.ok(configs.agent.vars.HWS_CHAT_SCHEMAS.includes('@cf/qwen/qwen3.8-27b'));
+  assert.deepEqual(configs.agent.vars.HWS_EXTERNAL_MODELS,[]);
+  assert.throws(()=>temporaryConfigs({...settings,HWS_EXTERNAL_MODELS:'["dynamic/route"]'}));
   assert.ok(!configs.agent.vars.AI_GATEWAY_TOKEN&&!configs.agent.vars.AI_GATEWAY_ACCOUNT);
   assert.equal(configs.agent.containers[0].scheduling_policy,'durable_object');
   assert.equal(configs.agent.containers[0].images.kit.build_context,'../runner/sandbox');

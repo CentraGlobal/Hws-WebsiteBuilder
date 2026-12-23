@@ -346,6 +346,42 @@ test('AI Builder : sélectionner un modèle au premier envoi, puis en changer sa
   expect(await (await page.request.get(`${project.api}/workspace`)).json()).toEqual(before);
 });
 
+for(const width of [390,1440])test(`catalogue Cloudflare : filtres, motifs et génération bloquée à ${width}px`,async({page})=>{
+  const models=[{id:'google/demo',label:'Gemini test',provider:'google',vision:true,contextTokens:16000},
+    {id:'google/photo',label:'Image test',provider:'google',unavailableReason:'Usage spécialisé.'},
+    {id:'anthropic/demo',label:'Claude test',provider:'anthropic'}];
+  const capabilities={runtime:'Cloudflare',agents:['build','plan','hws-web-architect'],catalogOnly:true,catalogStatus:'complete',canCreate:false,canStart:false,models,tools:[]};
+  let sends=0;
+  await page.route('**/api/automation',route=>route.fulfill({json:{mode:'automation',capabilities}}));
+  await page.route('**/api/projects',route=>{
+    if(route.request().method()!=='POST')return route.continue();
+    sends++;return route.abort();
+  });
+  await page.setViewportSize({width,height:844});await page.goto('/');
+  await page.getByRole('button',{name:'Refuser l’optionnel'}).click();
+  await page.getByRole('button',{name:'Créer un site',exact:true}).click();
+  const form=page.getByRole('dialog',{name:'Créer un site'});
+  await form.getByLabel('Nom du site').fill('Site de recette');
+  await form.getByLabel('Prompt complet').fill('Consigne de recette complète');
+  await chooseOption(page,form.getByRole('combobox',{name:'Agent',exact:true}),'HWS Web Architect');
+  const trigger=form.getByRole('button',{name:'Modèle IA',exact:true});
+  await trigger.click();
+  const dialog=page.getByRole('dialog',{name:'Catalogue des modèles IA'});
+  await expect(dialog.getByRole('button',{name:'Image test'})).toBeDisabled();
+  await expect(dialog.getByText('Usage spécialisé.')).toBeVisible();
+  await chooseOption(page,dialog.getByRole('combobox',{name:'Fournisseur',exact:true}),'google');
+  await expect(dialog.getByRole('button',{name:'Claude test'})).toHaveCount(0);
+  await dialog.getByRole('checkbox').check();
+  await expect(dialog.getByRole('button',{name:'Image test'})).toHaveCount(0);
+  await dialog.getByRole('searchbox').fill('google/demo');
+  await expect(dialog.getByText(/Images en entrée/)).toBeVisible();
+  expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBeTruthy();
+  await dialog.getByRole('button',{name:'Gemini test'}).click();
+  await expect(trigger).toContainText('Gemini test');
+  await expect(form.getByRole('button',{name:'Démarrer l’agent'})).toBeDisabled();
+  expect(sends).toBe(0);
+});
+
 test('le profil de création est distinct du modèle et ne livre aucun guide dans le navigateur',async({page})=>{
   const data={mode:'automation',capabilities:{runtime:'Recette',canCreate:true,generationMode:'provider',agents:['build','plan','hws-web-architect'],models:[{id:'fixture/native-stack',label:'Modèle de recette',provider:'Test'}],tools:[]}};
   await page.route('**/api/automation',route=>route.fulfill({json:data}));

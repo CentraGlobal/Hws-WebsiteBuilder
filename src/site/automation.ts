@@ -15,7 +15,11 @@ export const runtimeCapabilities = z.object({
   agents:z.array(z.enum(agentIds)).max(3).optional(),
   canStart: z.boolean().optional(), catalogOnly:z.boolean().optional(), generationMode:z.literal('provider').optional(),
   installed:z.record(z.string().max(90),text(64)).optional(),
-  models: z.array(z.object({ id: automationModelId, label: text(140), provider: text(60),vision:z.boolean().optional(),localTest:z.literal(true).optional() })).max(500),
+  catalogStatus:z.enum(['complete','hosted-only','gateway-only']).optional(),
+  models: z.array(z.object({ id: automationModelId, label: text(140), provider: text(60),vision:z.boolean().optional(),localTest:z.literal(true).optional(),
+    task:text(80).optional(),unavailableReason:text(200).optional(),contextTokens:z.int().positive().optional(),outputTokens:z.int().positive().optional(),
+    toolSupport:z.enum(['declared','unverified']).optional(),
+  })).max(2100),
   tools: z.array(z.object({ id: text(130), state: z.enum(['declared', 'connected', 'unavailable']) })).max(100),
 });
 export type RuntimeCapabilities = z.infer<typeof runtimeCapabilities>;

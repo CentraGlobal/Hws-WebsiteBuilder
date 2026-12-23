@@ -10,7 +10,7 @@ import { OfferView } from './commerce';
 import { Launchpad } from './launchpad';
 import { CommandPalette } from './command-palette';
 import { StudioSelect } from './studio-controls';
-import { ModelPicker } from './model-picker';
+import { agentCatalog, ModelPicker } from './model-picker';
 import { SiteCard } from './project-cards';
 import { Brand, StudioFooter } from './studio-identity';
 import { emptyWeb, webForSend, WebSourceFields, type WebDraft } from './web-source-fields';
@@ -79,7 +79,7 @@ export default function Dashboard({profile}:{profile?:Profile}) {
       setAutomation(data);
       if (data.mode === 'legacy-fixture') { setCatalog(await projectsApi.models()); return; }
       const ready = !!(data.capabilities?.canCreate||data.capabilities?.catalogOnly) && !!data.capabilities.models.length;
-      setCatalog({ state: ready ? 'ready' : 'inactive', models: (data.capabilities?.models ?? []).map(item => ({ ...item, modelRef: item.id, description: 'Déclaré par le service d’agents.', available: ready })) });
+      setCatalog(agentCatalog(data.capabilities,ready));
     }).catch(error => setModelError(error instanceof Error ? error.message : 'Catalogue indisponible.'));
   }
   const openCreate = () => { setActionError(''); setPrompt(''); setWebDraft(emptyWeb); requestKey.current = undefined; setDialog('create'); loadModels(); };
@@ -181,7 +181,7 @@ export default function Dashboard({profile}:{profile?:Profile}) {
         <label className="form-label">Prompt complet<textarea value={prompt} rows={7} minLength={minimum} maxLength={maximum} required disabled={busy} onChange={event => { setPrompt(event.target.value); if (webDraft.mode === 'link') setWebDraft(emptyWeb); }} placeholder="Décrivez le public, les pages, le style et le résultat que vous souhaitez."/></label>
         {legacy && <WebSourceFields prompt={prompt} value={webDraft} available={webReady} disabled={busy} change={next => { setWebDraft(next); setActionError(''); }}/>}
         <p className="generation-prompt-hint"><span>{legacy ? 'Le build commencera dans le Studio.' : 'La consigne est transmise telle quelle au modèle choisi.'}</span><span>{prompt.length.toLocaleString('fr-FR')} / {maximum.toLocaleString('fr-FR')}</span></p>
-        {catalogOnly&&hasBuildModel&&<p role="status" className="generation-model-note">Workers AI · {catalog?.models.length} modèles détectés. Vous pouvez choisir un modèle et préparer la consigne. La génération est désactivée en préproduction.</p>}
+        {catalogOnly&&<p role="status" className="generation-model-note">Cloudflare · {catalog?.models.length} modèles détectés. La génération est désactivée en préproduction.</p>}
         {!catalogOnly&&automation?.mode==='automation'&&automation.capabilities?.generationMode==='provider'&&<p className="small muted">{automation.capabilities.models.find(m=>m.id===model)?.localTest
           ? 'Essai local gratuit · Texte et code, sans analyse des images.'
           : <>{automation.capabilities.models.find(m=>m.id===model)?.vision?'Les captures du site et des références peuvent être transmises au modèle sélectionné. ':''}Aucun plafond HWS. Les appels peuvent être facturés selon les conditions et limites de l’API du modèle.</>}</p>}

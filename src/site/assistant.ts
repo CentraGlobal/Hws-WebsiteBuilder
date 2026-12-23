@@ -4,9 +4,10 @@ import { agentModes, agentTargets, attachmentSchema, maxAttachments, reasoningEf
 import { hasPromptUrl, webChoice, webChoiceNeeded, type WebSource } from './web-reference';
 
 export type ModelOption = { id: string; label: string; description: string; credits?: number; build?: boolean; vision?: boolean; pdf?: boolean; reasoningEfforts?: ReasoningEffort[];
-  modelRef?: string; provider?: string; task?: string; unavailableReason?: string };
+  modelRef?: string; provider?: string; task?: string; unavailableReason?: string; contextTokens?:number; toolSupport?:'declared'|'unverified' };
 export type Catalog = { state: 'inactive' | 'ready' | 'test'; models: (ModelOption & { available: boolean })[];
   webReferences?: boolean;
+  catalogStatus?:'complete'|'hosted-only'|'gateway-only'; catalogOnly?:boolean;
   discovery?: { status: 'fresh' | 'stale' | 'unavailable'; fetchedAt?: string; count?: number } };
 export const tones = ['Naturel', 'Professionnel', 'Chaleureux'] as const;
 const range = z.strictObject({ start: z.number().int().min(0).max(1200), end: z.number().int().min(1).max(1200) })

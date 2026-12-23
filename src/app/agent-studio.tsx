@@ -3,7 +3,6 @@ import {AgentDeploy} from './agent-deploy';
 import {Undo2,Code2,ChevronRight,Paperclip,RotateCcw,Info} from 'lucide-react';
 import { ArrowLeft, ArrowUp, ArrowUpRight, Braces, Eye, FileText, Folder, History, RefreshCw, Sparkles, Square, Terminal } from 'lucide-react';
 import type { AutomationFile, AutomationTree, RuntimeCapabilities } from '../site/automation';
-import type { Catalog } from '../site/assistant';
 import { ApiError, automationApi, projectApi, projectsApi, draftScope } from './api';
 import { HistoricalConversations } from './historical-conversations';
 import {AgentReleases} from './agent-releases';
@@ -11,7 +10,7 @@ import {AgentPicker} from './agent-picker';
 import type {AgentId} from '../site/automation';
 import {Dialog} from './components';
 import { AppearanceControl } from './appearance';
-import { ModelPicker } from './model-picker';
+import { agentCatalog, ModelPicker } from './model-picker';
 import { Brand, StudioFooter } from './studio-identity';
 import './agent-studio.css';
 
@@ -138,8 +137,9 @@ export default function AgentStudio({ projectId, name, historical = false, previ
   const chosen = model || snapshot?.model || '';
   const agent=agentChoice??snapshot?.agent??'build';
   const agentReady=capabilities?.agents?.includes(agent)??agent==='build';
-  const catalog: Catalog | undefined = capabilities ? { state: 'ready', models: capabilities.models.map(item => ({ ...item, modelRef: item.id, available: true, description: capabilities.runtime })) } : undefined;
-  const canSend = agentReady && !capabilities?.catalogOnly && (connected || starting) && !active && !busy && !locked && !catalogError && !!prompt.trim() && !!catalog?.models.some(m => m.id === chosen);
+  const catalog=useMemo(()=>capabilities?agentCatalog(capabilities,true):undefined,[capabilities]);
+  const modelReady=!capabilities?.catalogOnly&&!!catalog?.models.some(m=>m.id===chosen&&m.available);
+  const canSend = agentReady && modelReady && (connected || starting) && !active && !busy && !locked && !catalogError && !!prompt.trim();
   function editPrompt(value: string) {
     setPrompt(value);
     try {sessionStorage.setItem(draftKey,value);} catch { /* keep in memory */ }
@@ -230,7 +230,7 @@ export default function AgentStudio({ projectId, name, historical = false, previ
       : <span className="small muted">Hors connexion</span>}
       <button type="submit" aria-label="Envoyer" title="Envoyer (⌘ ou Ctrl + Entrée)" className="send-prompt" disabled={!canSend}><ArrowUp size={20}/></button></div>
     {catalogError && <p className="small muted">Catalogue du projet : {catalogError}</p>}
-    {capabilities?.catalogOnly&&<p className="small muted">Workers AI : génération désactivée en préproduction.</p>}
+    {capabilities?.catalogOnly&&<p className="small muted">Cloudflare : génération désactivée en préproduction.</p>}
   </form>;
   const navigation = <nav aria-label={compact ? 'Vues du terminal' : 'Vues du workspace'} className="agent-workbench-nav">{tabs.map(([key,label,Icon]) => <button key={key} type="button" aria-pressed={tab===key} onClick={() => setTab(key)}><Icon size={17}/>{label}</button>)}</nav>;
   const content = <div className="builder-layout" data-tab={tab}>
@@ -282,7 +282,7 @@ export default function AgentStudio({ projectId, name, historical = false, previ
           </ol>}
           {(snapshot.state==='paused'||snapshot.canRetry)&&chosen===snapshot.model&&<section className="agent-pause" aria-label="Suite de la session">
             <Info size={16} aria-hidden="true"/><p role="status">{snapshot.pauseReason?pauseText[snapshot.pauseReason]:snapshot.canRetry?'Le modèle n’a pas pu terminer la demande.':'La génération a été suspendue.'}</p>
-            {snapshot.canRetry&&<button type="button" title="Relancer la dernière demande avec le modèle et le profil d’origine" disabled={!!syncError||busy||locked||retriedTurn===snapshot.turn||dirty} onClick={retryLast}><RotateCcw size={15}/>Réessayer</button>}
+            {snapshot.canRetry&&<button type="button" title="Relancer la dernière demande avec le modèle et le profil d’origine" disabled={!modelReady||!!syncError||busy||locked||retriedTurn===snapshot.turn||dirty} onClick={retryLast}><RotateCcw size={15}/>Réessayer</button>}
           </section>}
           {composer}
         </section>

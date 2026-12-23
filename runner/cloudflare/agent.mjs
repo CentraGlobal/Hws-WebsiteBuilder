@@ -62,11 +62,12 @@ async function privateProfile(env,version){
 }
 async function capabilities(env){
   const res=await provider(env,'models');if(!res.ok)fail(503);
-  const models=await res.json();
+  const catalog=await res.json();
+  const {models,catalogStatus}=Array.isArray(catalog)?{models:catalog}:catalog;
   const architect=await privateProfile(env,env.HWS_PROFILE_VERSION).catch(()=>null);
   const catalogOnly=env.AI_MODE==='workers-ai-catalog';
-  const canStart=!catalogOnly&&models.length>0;
-  return {runtime:'Cloudflare · HWS',canCreate:canStart,canStart,catalogOnly,generationMode:'provider',models,installed:env.KIT_PACKAGES,
+  const canStart=!catalogOnly&&models.some(m=>!m.unavailableReason);
+  return {runtime:'Cloudflare · HWS',canCreate:canStart,canStart,catalogOnly,catalogStatus,generationMode:'provider',models,installed:env.KIT_PACKAGES,
     agents:['build','plan',...(architect?['hws-web-architect']:[])],
     tools:[...tools.map(t=>({id:t.function.name,state:'declared'})),{id:'upload_image',state:'connected'}]};
 }
@@ -168,7 +169,7 @@ export class CloudProject extends DurableObject {
       if(!await this.allowed(next))fail(403);
       const catalog=await this.catalog(),selected=catalog.models.find(m=>m.id===(item.model??s?.model));
       const agent=item.agent??s?.agent??'build';
-      if(catalog.canStart===false||!selected||!catalog.agents.includes(agent))fail(422);
+      if(catalog.canStart===false||!selected||selected.unavailableReason||!catalog.agents.includes(agent))fail(422);
       if(agent==='hws-web-architect'){
         next.guideVersion??=this.env.HWS_PROFILE_VERSION;
         await this.profile(next.guideVersion);

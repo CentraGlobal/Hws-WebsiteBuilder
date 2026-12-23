@@ -424,8 +424,8 @@ export class ProjectDirectory extends DurableObject<Env> {
     const find = () => (kv.get<DirectoryEntry[]>('projects') ?? []).find(row => row.automation?.requestId === input.requestId);
     if (!find()) {
       const available = await this.agentRuntime.capabilities();
-      if (!available.canCreate) throw new HttpError(429, 'Aucun workspace d’agents n’est disponible.');
-      if (!available.models.some(model => model.id === input.model)) throw new HttpError(422, 'Ce modèle n’est pas déclaré par le runtime.');
+      if (available.catalogOnly || !available.canCreate) throw new HttpError(429, 'Aucun workspace d’agents n’est disponible.');
+      if (!available.models.some(model => model.id === input.model && !model.unavailableReason)) throw new HttpError(422, 'Ce modèle n’est pas disponible pour cet agent.');
     }
     const item = this.ctx.storage.transactionSync(() => {
       const previous = find();
@@ -571,7 +571,7 @@ export class ProjectDirectory extends DurableObject<Env> {
     if (path === '/automation/start' && request.method === 'POST') {
       const input = automationPrompt.parse(await readJson(request,96_000));
       const available = await this.agentRuntime.capabilities();
-      if (!available.canStart || !available.canCreate || !available.models.some(model => model.id === input.model)) throw new HttpError(422,'Ce service ne permet pas de démarrer cet agent.');
+      if (available.catalogOnly || !available.canStart || !available.canCreate || !available.models.some(model => model.id === input.model && !model.unavailableReason)) throw new HttpError(422,'Ce service ne permet pas de démarrer cet agent.');
       if ((store.get<DirectoryEntry[]>('projects') ?? []).find(entry=>entry.id===id)?.archived !== false || !this.access().canEdit) throw new HttpError(403,'Le projet n’est plus accessible.');
       return json(await this.agentRuntime.create(id,item.initial.name,input,true),202);
     }
