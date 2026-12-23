@@ -2,7 +2,7 @@ import {z} from 'zod';
 import {visualMessage,type Capture} from '../visual-context.ts';
 import type {Model} from './catalog.ts';
 
-export type Step={model:string;messages:unknown[];tools:unknown[];stream:boolean;captures?:Capture[]};
+export type Step={model:string;messages:unknown[];tools:unknown[];stream:boolean;captures?:Capture[];requireTool?:true};
 const name=z.string().min(1).max(80);
 const id=z.string().min(1).max(160);
 const tool=z.object({type:z.literal('function'),function:z.object({name,description:z.string(),parameters:z.record(z.string(),z.unknown())})});
@@ -18,7 +18,8 @@ export function gatewayInput(model:Model,input:Step):Record<string,unknown>{
   const visual=input.captures?.length?visualMessage(input.captures):undefined;
   if(model.transport==='chat'||model.transport==='byok'){
     const cap=model.provider==='openai'?'max_completion_tokens':'max_tokens';
-    return {messages:visual?[...input.messages,visual]:input.messages,tools:input.tools,stream:input.stream,[cap]:model.outputTokens};
+    return {messages:visual?[...input.messages,visual]:input.messages,tools:input.tools,stream:input.stream,[cap]:model.outputTokens,
+      ...(input.requireTool?{tool_choice:'required',parallel_tool_calls:false}:{})};
   }
   const tools=input.tools.map(t=>tool.parse(t).function);
   const messages=history.parse(input.messages);

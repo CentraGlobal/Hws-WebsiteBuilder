@@ -49,9 +49,21 @@ export class TestProject extends CloudProject {
     const response=await fetch(this.env.TEST_KIT,{method:'POST',headers:{authorization:`Bearer ${this.env.TEST_KEY}`},body:JSON.stringify({task:'reference',args}),signal});
     return response.json();
   }
-  async catalog(){return {models:[{id:model,vision:false}],agents:['plan','build']};}
+  async catalog(){return {models:[{id:model,vision:false},{id:'fixture/routing',provider:'openai',transport:'chat',vision:true}],agents:['plan','build']};}
   async allowed(s){return s.scope!=='c'.repeat(64)&&!(s.scope==='d'.repeat(64)&&s.state==='running');}
-  async infer({messages,tools},signal){
+  async infer({model:selected,messages,tools,requireTool,captures},signal){
+    if(selected==='fixture/routing'){
+      const prompt=messages.findLast(m=>m.role==='user').content;
+      if(requireTool){
+        if(messages.length!==2||tools.some(t=>t.function.name==='list_files')||!messages[0].content.includes(reference))throw Error('Unexpected routing context');
+        if(prompt.startsWith('Link only'))return {tool_calls:[call('link_only',{})]};
+        if(prompt.startsWith('Ignore tools'))return {content:'Offline workspace'};
+        return {tool_calls:[call('browse_web',{url:reference,width:1440,actions:[]})]};
+      }
+      if(prompt.startsWith('Link only')&&!tools.some(t=>t.function.name==='browse_web'))return {content:'Lien uniquement.'};
+      if(!captures?.[0]?.jpeg||messages.at(-1).role!=='tool'||JSON.parse(messages.at(-1).content).title!=='Rivage')throw Error('Missing live evidence');
+      return {content:'Référence consultée.'};
+    }
     if(messages.findLast(m=>m.role==='user')?.content.startsWith('Référence fictive')){
       const names=tools.map(t=>t.function.name);
       const prior=messages.filter(m=>m.role==='tool').map(m=>JSON.parse(m.content));

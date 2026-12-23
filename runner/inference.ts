@@ -15,6 +15,7 @@ type Env = GatewayEnv & WebEnv & NativeEnv & { LOCAL_INFERENCE_KEY?: string };
 const requestBody = z.strictObject({
   model: automationModelId,
   stream:z.boolean().default(true),
+  requireTool:z.literal(true).optional(),
   messages: z.array(z.object({ role: z.enum(['user','system','assistant','tool']),content:z.string().nullable() }).passthrough()).min(1).max(180),
   captures:z.array(captureSchema).max(4).optional(),
   tools: z.array(z.object({ type: z.literal('function'), function: z.record(z.string(),z.unknown()) })).max(20),

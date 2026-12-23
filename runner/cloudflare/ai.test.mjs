@@ -48,6 +48,16 @@ test('Catalogue dynamique paginé, dédoublonné, sans identifiants ni requête 
   await assert.rejects(step(env,{...input,model:'openai/new'}),{status:422});
 });
 
+test('OpenAI chat : choix obligatoire et unique uniquement au premier aiguillage web',async()=>{
+  const requests=[];
+  const env=envFor(async(_id,body)=>{requests.push(body);return Response.json({choices:[{finish_reason:'stop',message:{content:'ok'}}]});});
+  const model='openai/demo';env.HWS_EXTERNAL_MODELS=[model];
+  await nativeCatalog(env,async()=>page([listed(model)]));
+  await step(env,{...input,model,requireTool:true});await step(env,{...input,model});
+  assert.equal(requests[0].tool_choice,'required');assert.equal(requests[0].parallel_tool_calls,false);
+  assert.equal(requests[1].tool_choice,undefined);
+});
+
 test('Une panne du catalogue public laisse les modèles natifs consultables',async()=>{
   const data=await nativeCatalog(envFor(()=>assert.fail()),async()=>new Response(null,{status:503}));
   assert.equal(data.catalogStatus,'hosted-only');assert.deepEqual(data.models.map(m=>m.id),[model]);

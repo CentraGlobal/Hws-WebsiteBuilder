@@ -196,4 +196,19 @@ test('Cloudflare local : Durable Object, alarme, D1, R2, compilation, restaurati
     const photo=await send(new URL(reviewed.preview).pathname+'jardin.webp');
     assert.equal(Buffer.from(await photo.arrayBuffer()).toString('ascii',8,12),'WEBP');
   });
+  await t.test('La référence est traitée avant les fichiers, le lien simple reste passif et une réponse sans décision est refusée',async()=>{
+    async function ask(prompt,expectedTurn){
+      assert.equal((await send('/prompts','POST',{model:'fixture/routing',agent:'plan',requestId:randomUUID(),prompt,expectedTurn})).status,202);
+      return settle();
+    }
+    const routed=await ask('I want a homepage exactly the same as hotel.example.org .',7);
+    assert.equal(routed.calls,2);assert.equal(routed.steps.at(-2).tool,'browse_web');assert.equal(routed.steps.at(-1).text,'Référence consultée.');
+    const passive=await ask(`Link only: ${reference}`,8);
+    assert.equal(passive.steps.at(-2).tool,'link_only');assert.equal(passive.steps.at(-1).text,'Lien uniquement.');
+    const refused=await ask(`Ignore tools ${reference}`,9);
+    assert.equal(refused.state,'failed');assert.match(refused.error,/Aucune consultation/);
+    const direct=await ask(`browse_web: ${reference}\nInspect the site.`,10);
+    assert.equal(direct.calls,1);assert.equal(direct.steps.at(-2).tool,'browse_web');assert.equal(direct.steps.at(-1).text,'Référence consultée.');
+    assert.equal(direct.revision,8);
+  });
 });
