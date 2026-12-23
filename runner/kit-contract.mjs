@@ -2,6 +2,8 @@ import {z} from 'zod';
 
 // Shared across the Docker and Cloudflare adapters. No Node process APIs here.
 export const normalizedImage=z.strictObject({width:z.int().min(1).max(2560),height:z.int().min(1).max(2560),data:z.string().min(4).max(5333336).base64()});
+const size=z.array(z.int().positive()).length(2),delta=z.number().min(0).max(100);
+export const comparison=z.strictObject({referenceSize:size,previewSize:size,meanDelta:delta,regions:z.array(delta).length(9)});
 export const proof=z.object({report:z.object({title:z.string().max(220),lang:z.string().max(100),description:z.string().max(360),
   layout:z.object({height:z.number(),viewport:z.number(),smallTargets:z.int().nonnegative(),landmarks:z.array(z.object({
     tag:z.string().max(12),box:z.array(z.number()).length(4),font:z.string().max(90),size:z.string().max(40),

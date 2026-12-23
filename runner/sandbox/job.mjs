@@ -24,6 +24,26 @@ async function image({data,type,format}) {
   if(output.data.length>4000000)throw Error('Image too large');
   return {width:output.info.width,height:output.info.height,data:output.data.toString('base64')};
 }
+// A fixed, small RGB grid suppresses JPEG noise. Regional deltas are observations,
+// never a pass/fail threshold or a claim of pixel-perfect similarity.
+async function compare({reference,preview}){
+  const {default:sharp}=await import('sharp');
+  async function sample(jpeg){
+    if(typeof jpeg!=='string'||jpeg.length>1800000)throw Error('Invalid comparison');
+    const image=sharp(Buffer.from(jpeg,'base64'),{limitInputPixels:8_000_000,failOn:'warning'});
+    const {format,width,height}=await image.metadata();
+    if(format!=='jpeg')throw Error('Expected JPEG');
+    return {width,height,rgb:await image.resize(96,96,{fit:'fill'}).toColourspace('srgb').removeAlpha().raw().toBuffer()};
+  }
+  const a=await sample(reference),b=await sample(preview);
+  const grid=Array(9).fill(0);
+  for(let i=0;i<a.rgb.length;i++){
+    const cell=Math.floor(i/(96*32*3))*3+Math.floor(i/3%96/32);
+    grid[cell]+=Math.abs(a.rgb[i]-b.rgb[i]);
+  }
+  const scale=n=>Math.round(n*1000/(32*32*3*255))/10;
+  return {referenceSize:[a.width,a.height],previewSize:[b.width,b.height],meanDelta:scale(grid.reduce((n,d)=>n+d,0)/9),regions:grid.map(scale)};
+}
 async function compile({files,output,task}) {
   const manifest=JSON.parse(new Map(files).get('package.json')??'{}');
   if(!manifest.scripts?.build) throw Error('Missing package.json script: build');
@@ -100,6 +120,6 @@ async function render({route}) {
 try {
   let text='';process.stdin.setEncoding('utf8');for await (const part of process.stdin) text+=part;
   const input=JSON.parse(text);
-  const result=input.task==='image'?await image(input):input.task==='research'?await research(input):input.task==='render'?await render(input):input.task==='browser'?await browse(input):input.task==='catalog'?{installed}:await compile(input);
+  const result=input.task==='compare'?await compare(input):input.task==='image'?await image(input):input.task==='research'?await research(input):input.task==='render'?await render(input):input.task==='browser'?await browse(input):input.task==='catalog'?{installed}:await compile(input);
   process.stdout.write(JSON.stringify(result));
 } catch(error) {process.stderr.write(String(error.message).slice(-2600));process.exitCode=1;}

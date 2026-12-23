@@ -2,9 +2,9 @@
 
 ## Moteur Cloudflare de préproduction
 
-Le catalogue distant de `runner/cloudflare/agent.mjs` distingue `upload_image` (téléversement par l’utilisateur) des outils du modèle. Plan reçoit seulement `list_briefs`, `read_brief`, `list_files`, `read_file`. Les autres profils peuvent aussi appeler `organize_memory`, `write_file`, `build_project` et `browser_session`. L’inventaire des versions provient du verrou npm du kit. L’Architecte est proposé uniquement si le corpus privé R2 est vérifiable.
+Le catalogue distant de `runner/cloudflare/agent.mjs` distingue `upload_image` (téléversement par l’utilisateur) des outils du modèle. Plan peut consulter les consignes et les fichiers, lire une page avec `webfetch` et, avec le navigateur de référence configuré, utiliser `browse_web`, `inspect_design`, `capture_reference` et `compare_render`. Build et HWS Web Architect peuvent aussi appeler `organize_memory`, `write_file`, `import_image`, `build_project`, `browser_session` et `review_project`. L’Architecte est proposé uniquement si le corpus privé R2 est vérifiable.
 
-La compilation produit un export statique. Les interactions Chromium relisent les octets vérifiés de la révision courante, pas une adresse Internet. La recherche web, l’import distant, la revue structurée et Next.js SSR du moteur local ne sont pas disponibles dans ce profil. Voir [les limites et la procédure de validation](CLOUDFLARE.md).
+La compilation produit un export statique. Le navigateur du projet relit les octets vérifiés de la révision courante, hors ligne. Le navigateur de référence utilise une session Browser Run distincte. Exemple : « Analyse https://hotel.example.org/ sur mobile et ordinateur, puis compare le rendu de la page d’accueil. » Fournir les URL dans la consigne courante. Pour autoriser une photo dont on possède les droits, écrire sur une ligne séparée `import_image: https://hotel.example.org/jardin.webp`. Les adresses sont fictives. Aucun import automatique à partir des images vues sur une page. Pas de SSR Next.js distant. Voir [les limites et la procédure de validation](CLOUDFLARE.md).
 
 ## Propriété et arrêt du moteur local
 

@@ -31,7 +31,8 @@ test('La préproduction reste fermée par défaut, catalogue seul sur le moteur 
   assert.equal(configs.studio.vars.HWS_STUDIO_ONLY,'1');
   assert.equal(configs.studio.vars.HWS_RUNTIME,'authenticated');
   assert.deepEqual(configs.agent.ai,{binding:'AI'});
-  for(const worker of [configs.studio,configs.preview,configs.auth])assert.ok(!worker.ai);
+  assert.deepEqual(configs.agent.browser,{binding:'REFERENCE_BROWSER'});
+  for(const worker of [configs.studio,configs.preview,configs.auth])assert.ok(!worker.ai&&!worker.browser);
   assert.equal(configs.agent.vars.AI_MODE,'workers-ai-catalog');
   assert.ok(configs.agent.vars.HWS_CHAT_SCHEMAS.includes('@cf/qwen/qwen3.8-27b'));
   assert.deepEqual(configs.agent.vars.HWS_EXTERNAL_MODELS,[]);

@@ -60,6 +60,7 @@ const config={
 };
 const agent={...base,name:'hws-site-builder-agent-staging',main:'../runner/cloudflare/agent.mjs',
   ai:{binding:'AI'},
+  browser:{binding:'REFERENCE_BROWSER'},
   vars:{PREVIEW_ORIGIN:config.vars.HWS_AGENT_PREVIEW_ORIGINS,KIT_PACKAGES:packages,AI_MODE:inference?'workers-ai':'workers-ai-catalog',
     HWS_CHAT_SCHEMAS:chatModels,HWS_EXTERNAL_MODELS:externalModels.parse(JSON.parse(settings.HWS_EXTERNAL_MODELS??'[]')),
     ...(settings.HWS_PROFILE_VERSION?{HWS_PROFILE_VERSION:z.string().regex(/^[a-f0-9]{64}$/).parse(settings.HWS_PROFILE_VERSION)}:{})},

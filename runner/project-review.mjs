@@ -10,15 +10,16 @@ export const reviewFields={
     }}},
 };
 
-export function projectReview() {
-  let revision,decision,reminded=false,interactive=false,journey=false;
-  const widths=new Set();
-  const issues=new Set();
+export function projectReview(saved={}) {
+  let {revision,decision,reminded=false,interactive=false,journey=false}=saved;
+  const widths=new Set(saved.widths);
+  const issues=new Set(saved.issues);
   function reset(version) {
     revision=version;decision=undefined;reminded=false;interactive=false;journey=false;
     widths.clear();issues.clear();
   }
   return {
+    snapshot(){return {revision,decision,reminded,interactive,journey,widths:[...widths],issues:[...issues]};},
     reset,
     observe(version,report,compiled=true,interacted=false) {
       if(version!==revision)reset(version);

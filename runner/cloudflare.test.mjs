@@ -8,6 +8,45 @@ import {setTimeout as wait} from 'node:timers/promises';
 import {unstable_dev} from 'wrangler';
 import {isolatedKit} from './isolated.mjs';
 import preview from './cloudflare/preview.mjs';
+import {chromium} from 'playwright';
+import {authorize,resourceReader,renderReference} from './cloudflare/reference.mjs';
+
+const reference='https://hotel.example.org/';
+const prompt=`Référence fictive ${reference}\nimport_image: ${reference}jardin.png`;
+const fixtureHtml=`<html lang="fr"><head><title>Rivage</title><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/theme.css"></head>
+  <body><h1>Les jardins</h1><button onclick="this.textContent='Ouvert'">Menu</button><img src="/bad.png?blocked=1"></body></html>`;
+async function externalView(options){
+  const signal=AbortSignal.timeout(20000);
+  const read=resourceReader(signal,{resolve:async()=>['93.184.216.34'],request:async(url,init)=>{
+    assert.equal(init.credentials,'omit');assert.equal(init.redirect,'manual');
+    if(url===reference)return new Response(fixtureHtml,{headers:{'Content-Type':'text/html'}});
+    assert.equal(url,reference+'theme.css');
+    return new Response('body{background:#369} h1{font-size:42px}',{headers:{'Content-Type':'text/css'}});
+  }});
+  return renderReference(()=>chromium.launch(),read,await read(reference,'document'),options,signal);
+}
+
+test('Références : URL du client, autorisation image distincte et adresses publiques uniquement',async()=>{
+  assert.equal(authorize(prompt,reference),reference);
+  assert.equal(authorize(prompt,reference+'jardin.png',true),reference+'jardin.png');
+  assert.throws(()=>authorize(prompt,reference+'autre'));
+  assert.throws(()=>authorize(reference+'jardin.png',reference+'jardin.png',true));
+  for(const url of ['http://hotel.example.org','https://127.0.0.1/',reference+'?query=1','https://private.workers.dev/'])assert.throws(()=>authorize(url,url));
+  const signal=new AbortController().signal;
+  let requests=0;
+  const request=async()=>{requests++;return Response.redirect('https://elsewhere.example.org/');};
+  for(const ip of ['10.0.0.1','::1','169.254.169.254','::ffff:127.0.0.1'])await assert.rejects(resourceReader(signal,{request,resolve:async()=>[ip]})(reference,'document'),/Public host/);
+  assert.equal(requests,0);
+  await assert.rejects(resourceReader(signal,{request,resolve:async()=>['93.184.216.34']})(reference,'document'),/Redirect/);
+  assert.equal(requests,1);
+});
+
+test('Chromium : lecture du CSS, interaction, page partielle et capture mobile sur une page fictive',async()=>{
+  const view=await externalView({width:390,actions:[{action:'click',selector:'button'}]});
+  assert.match(view.report.text,/Ouvert/);assert.equal(view.report.partial,true);
+  assert.equal(view.report.styles.find(item=>item.tag==='H1').size,'42px');
+  assert.equal(view.capture.width,390);assert.match(view.capture.jpeg,/^\/9j\//);
+});
 
 test('Cloudflare : aucune commande du moteur ni cookie via le Worker des aperçus',async()=>{
   const PREVIEW_ORIGIN='https://preview.example.test';
@@ -26,7 +65,8 @@ test('Cloudflare local : Durable Object, alarme, D1, R2, compilation, restaurati
       const chunks=[];for await(const chunk of req)chunks.push(chunk);
       const input=JSON.parse(Buffer.concat(chunks));
       const signal=AbortSignal.timeout(70000);
-      const data=input.task==='compile'?await kit.build(input.files,input.output,signal):input.task==='image'?await kit.image(input,input.format,signal):await kit.inspect(input.assets,{width:input.width,route:input.route,actions:input.actions},signal);
+      const data=input.task==='reference'?await externalView(input.args):input.task==='compare'?await kit.compare(input.reference,input.preview,signal):
+        input.task==='compile'?await kit.build(input.files,input.output,signal):input.task==='image'?await kit.image(input,input.format,signal):await kit.inspect(input.assets,{width:input.width,route:input.route,actions:input.actions},signal);
       res.end(JSON.stringify(data));
     }catch{res.writeHead(502).end();}
   });
@@ -83,7 +123,8 @@ test('Cloudflare local : Durable Object, alarme, D1, R2, compilation, restaurati
   const restored=await settle();assert.equal(restored.revision,4);assert.equal(restored.build.phase,'ready');
   assert.match(await (await send(new URL(restored.preview).pathname)).text(),/Initial/);
   const turn=(prompt,expectedTurn,agent)=>send('/prompts','POST',{model:input.model,requestId:randomUUID(),prompt,expectedTurn,agent});
-  assert.equal((await turn('plan',1,'plan')).status,202);assert.equal((await settle()).revision,4);
+  assert.equal((await turn('plan',1,'plan')).status,202);
+  const planned=await settle();assert.equal(planned.state,'idle');assert.equal(planned.revision,4);
   assert.equal((await send('/file?path=forbidden.txt')).status,404);
   assert.equal((await turn('quota',2,'build')).status,202);
   const paused=await settle();assert.equal(paused.pauseReason,'quota');assert.ok(paused.canRetry);
@@ -118,4 +159,41 @@ test('Cloudflare local : Durable Object, alarme, D1, R2, compilation, restaurati
   assert.equal((await send(`/image?path=${photo.path}`,'GET',undefined,revoked)).status,404);
   assert.equal((await send('/file?path=forbidden.txt')).status,404);
   assert.equal((await settle()).revision,5);
+
+  await t.test('Un échec de compilation conserve le brouillon et le dernier aperçu après redémarrage',async()=>{
+    const broken='<h1>Brouillon</h1><script type="module" src="./absent.js"></script>';
+    assert.equal((await send('/sources','POST',{...edit,revision:5,text:broken})).status,202);
+    const failed=await settle();
+    assert.equal(failed.state,'failed');assert.equal(failed.build.phase,'failed');
+    assert.equal(failed.build.revision,6);assert.equal(failed.selected,restored.selected);
+
+    await worker.stop();worker=await start();
+    const reopened=await settle();
+    assert.equal(reopened.selected,restored.selected);assert.equal(reopened.revision,6);
+    assert.equal((await (await send('/file?path=index.html')).json()).text,broken);
+    const previewPath=new URL(reopened.preview).pathname;
+    assert.match(await (await send(previewPath)).text(),/Initial/);
+
+    assert.equal((await send('/sources','POST',{...edit,revision:reopened.revision})).status,202);
+    const fixed=await settle();
+    assert.equal(fixed.build.phase,'ready');assert.equal(fixed.build.revision,7);
+    assert.notEqual(fixed.selected,restored.selected);
+    const fixedPath=new URL(fixed.preview).pathname;
+    assert.match(await (await send(fixedPath)).text(),/Modifié/);
+    assert.equal((await send(previewPath)).status,404);
+    const asset=await send(fixedPath+'images/test.webp');
+    assert.equal(Buffer.from(await asset.arrayBuffer()).toString('ascii',8,12),'WEBP');
+    for(const width of [390,1440])assert.equal((await send(`/proofs/${fixed.selected}/${width}`)).status,200);
+  });
+  await t.test('Sept outils : lecture, rendu, import, comparaison et revue entre alarmes',async()=>{
+    assert.equal((await turn(prompt,6,'build')).status,202);
+    const reviewed=await settle();
+    assert.equal(reviewed.state,'idle',JSON.stringify(reviewed.steps.slice(-10)));
+    assert.deepEqual(reviewed.review,{revision:8,decision:'verified',checks:1});
+    for(const tool of ['webfetch','browse_web','inspect_design','capture_reference','import_image','compare_render','review_project']){
+      assert.ok(reviewed.steps.some(s=>s.tool===tool&&s.state==='completed'),tool);
+    }
+    const photo=await send(new URL(reviewed.preview).pathname+'jardin.webp');
+    assert.equal(Buffer.from(await photo.arrayBuffer()).toString('ascii',8,12),'WEBP');
+  });
 });

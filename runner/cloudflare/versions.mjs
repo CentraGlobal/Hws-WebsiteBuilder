@@ -63,12 +63,13 @@ export async function compile({bucket,task,s,files,directory,progress,guard}){
   const input=await sourceFiles(bucket,s,files);guard();
   const {assets}=await task({task:'compile',files:input,output:directory});guard();
   const rid=crypto.randomUUID();
-  const bundle=pack(rid,assets),checks=[],captures=[];
+  const bundle=pack(rid,assets),checks=[],captures=[],reports=[];
   const key=release(s,rid);
   for(const width of [390,1440]){
     progress(width);
     const {report,capture}=await inspect(task,assets,{width,route:'/',actions:[]});guard();
     if(report.errors.length||report.overflow||!report.text.trim())throw Error('Browser check failed');
+    reports.push(report);
     checks.push({width,title:report.title,lang:report.lang,h1:report.h1,overflow:false});
     captures.push({source:'preview',revision:s.version,width,jpeg:capture});
   }
@@ -79,7 +80,7 @@ export async function compile({bucket,task,s,files,directory,progress,guard}){
   await bucket.put(key+'.json',JSON.stringify(bundle.index));
   for(const c of captures)await bucket.put(`${key}.${c.width}`,Buffer.from(c.jpeg,'base64'));
   guard();
-  return {meta,captures};
+  return {meta,captures,reports};
 }
 async function inspect(task,assets,options){
   const {report,capture}=proof.parse(await task({task:'browser',assets,...journey.parse(options)}));

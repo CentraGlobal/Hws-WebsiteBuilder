@@ -102,6 +102,7 @@ export async function isolatedKit() {
   if(!/^sha256:[a-f0-9]{64}$/.test(image)) throw Error('Image non identifiée.');
   const {installed}=await invoke(image,{task:'catalog'},AbortSignal.timeout(10000));
   return {image,installed,automaticBuilds:true,research:({url,width,actions,resources,visual},signal)=>invoke(image,{task:'research',url,width,actions,resources,visual},signal),
+    compare:(reference,preview,signal)=>invoke(image,{task:'compare',reference,preview},signal),
     startNext:(files,signal)=>nextServer(image,files,signal),
     async image({data,type},format,signal) {
       return normalizedImage.parse(await invoke(image,{task:'image',data,type,format},signal));
