@@ -1,7 +1,6 @@
 import {reviewNotes} from './context-policy.mjs';
 
-// Retain client originals and model classifications. The former lookup data
-// can be discarded without rewriting project_briefs or conversation_messages.
+// Keep original requests and the current classification of each passage.
 function atomic(db,name,work){
   if(db.transactionSync)return db.transactionSync(work);
   db.exec(`SAVEPOINT ${name}`);
@@ -17,13 +16,10 @@ function prepareStorage(db){
       PRIMARY KEY(scope,project,seq,part)) WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS memory_important ON memory_passages(scope,project,priority DESC,seq DESC,part)
       WHERE archived=0 AND kind IN ('persistent','decision');
-    CREATE TABLE IF NOT EXISTS memory_annotations (
-      scope TEXT NOT NULL,project TEXT NOT NULL,seq INTEGER NOT NULL,part INTEGER NOT NULL,
-      source INTEGER NOT NULL,turn INTEGER NOT NULL,kind TEXT NOT NULL,priority INTEGER NOT NULL,evidence TEXT NOT NULL,
-      PRIMARY KEY(scope,project,seq,part,turn)) WITHOUT ROWID;
+    DROP TABLE IF EXISTS memory_annotations;
     DROP TABLE IF EXISTS memory_postings;
     DROP TABLE IF EXISTS memory_progress;`);
-    if(db.transactionSync)return; // fresh Durable Object schema, no local migrations
+    if(db.transactionSync)return; // The obsolete vector columns were local only.
     const columns=db.prepare('PRAGMA table_info(memory_passages)').all().map(row=>row.name);
     if(columns.includes('vector'))db.exec('ALTER TABLE memory_passages DROP COLUMN vector');
     if(columns.includes('encoder'))db.exec('ALTER TABLE memory_passages DROP COLUMN encoder');
@@ -59,7 +55,6 @@ export function projectMemory(db){
     FROM memory_passages WHERE scope=? AND project=?`;
   const labels=db.prepare(select+' AND seq=? AND changed_by IS NOT NULL ORDER BY part');
   const standing=db.prepare(select+` AND archived=0 AND kind IN ('persistent','decision') ORDER BY priority DESC,seq DESC,part LIMIT 64`);
-  const log=db.prepare('INSERT OR REPLACE INTO memory_annotations VALUES(?,?,?,?,?,?,?,?,?)');
   const save=db.prepare(`INSERT OR REPLACE INTO memory_passages(scope,project,seq,part,text,kind,priority,archived,changed_by)
     VALUES(?,?,?,?,?,?,?,?,?)`);
 
@@ -85,10 +80,7 @@ export function projectMemory(db){
         !parts(s,current).some(p=>p.text.includes(evidence))||
         (archived?index>=current:index!==current||!target.text.includes(evidence)))
       return {error:'Copy the exact target passage and cite the current client request. Only earlier passages can be archived.'};
-    atomic(db,'classify_brief',()=>{
-      log.run(scope,id,index,part,current,s.turn,kind,priority,evidence);
-      save.run(scope,id,index,part,target.text,kind,priority,archived,current);
-    });
+    save.run(scope,id,index,part,target.text,kind,priority,archived,current);
     return {recorded:true,index,part,kind};
   }
 

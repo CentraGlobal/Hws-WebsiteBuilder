@@ -30,15 +30,18 @@ test('mémoire : migration répétable sans perte de consignes ou de classements
   assert.ok(m.classify(s,{...change,evidence:'Invention du modèle'},3).error);
   assert.ok(m.classify(s,{...change,part:2},3).error);
   assert.ok(m.classify(s,change,3).recorded);
-  db.exec(`ALTER TABLE memory_passages ADD COLUMN vector BLOB;
+  const before=[m.parts(s,1),m.parts(s,2)];
+  db.exec(`CREATE TABLE memory_annotations AS
+      SELECT scope,project,seq,part,changed_by AS source,changed_by AS turn,kind,priority,text AS evidence FROM memory_passages;
+    ALTER TABLE memory_passages ADD COLUMN vector BLOB;
     ALTER TABLE memory_passages ADD COLUMN encoder TEXT;
     UPDATE memory_passages SET vector=x'00000000',encoder='test';
     CREATE TABLE memory_postings(term TEXT);CREATE TABLE memory_progress(seq INTEGER);`);
   projectBriefs(db);
   const reopened=projectBriefs(db);
   assert.deepEqual(db.prepare('PRAGMA table_info(memory_passages)').all().map(r=>r.name),['scope','project','seq','part','text','kind','priority','archived','changed_by']);
-  assert.equal(db.prepare("SELECT count(*) n FROM sqlite_schema WHERE name IN ('memory_postings','memory_progress')").get().n,0);
-  assert.equal(db.prepare('SELECT count(*) n FROM memory_annotations').get().n,2);
+  assert.equal(db.prepare("SELECT count(*) n FROM sqlite_schema WHERE name IN ('memory_postings','memory_progress','memory_annotations')").get().n,0);
+  assert.deepEqual([reopened.memory.parts(s,1),reopened.memory.parts(s,2)],before);
   assert.equal(reopened.read(s,1).prompt,first);
   assert.ok(reopened.memory.parts(s,1)[0].archived);
   assert.equal(reopened.memory.parts(s,1)[0].classifiedByModelAt,3);
