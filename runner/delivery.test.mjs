@@ -69,8 +69,10 @@ test('Studio → service → Docker → Chromium → transfert R2 → deux espac
       assert.equal(created.status(),201);
       const {id}=await created.json();
       await page.goto(`${origin}/editor/${id}`);
+      await page.getByRole('button',{name:'Options avancées'}).click();
       await page.getByRole('combobox',{name:'Agent',exact:true}).waitFor();
       assert.equal(await page.getByRole('combobox',{name:'Agent',exact:true}).innerText(),'HWS Web Architect');
+      await page.getByRole('button',{name:'Options avancées'}).click();
       return {page,base:`/api/projects/${id}/automation`};
     }
     const state=async p=>(await api(p.page,p.base)).json();
@@ -114,7 +116,7 @@ test('Studio → service → Docker → Chromium → transfert R2 → deux espac
     const preview=a.page.frameLocator('iframe[title="Aperçu isolé du projet"]');
     await preview.getByText('Tester').click();await preview.getByText('Action réussie').waitFor();
     await a.page.getByRole('button',{name:'Versions',exact:true}).click();
-    await a.page.getByRole('button',{name:'Capture 390 px'}).click();
+    await a.page.getByRole('button',{name:'Vue téléphone'}).click();
     await a.page.getByRole('dialog').locator('img').evaluate(img=>img.decode());
     await a.page.keyboard.press('Escape');
     if(process.env.HWS_QA_DIR) await a.page.screenshot({path:join(process.env.HWS_QA_DIR,'versions-desktop.png')});
@@ -138,8 +140,8 @@ test('Studio → service → Docker → Chromium → transfert R2 → deux espac
     assert.equal((await decide(b,'publish',first,0)).status(),422);
     const other=await awaitBuild(b);
     await b.page.getByRole('button',{name:'Versions',exact:true}).tap();
-    await b.page.getByText('Version de travail').waitFor();
-    await b.page.getByRole('button',{name:'Capture 1440 px'}).waitFor();
+    await b.page.getByText('Votre brouillon',{exact:true}).waitFor();
+    await b.page.getByRole('button',{name:'Vue ordinateur'}).waitFor();
     await b.page.getByText('Site privé',{exact:true}).waitFor();
     await b.page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.innerText==='Publier cette version'&&!b.disabled));
     for(const [width,height] of [[320,740],[430,932],[844,390],[768,1024],[1024,768],[1440,900],[1920,1080],[390,844]]) {
@@ -151,14 +153,17 @@ test('Studio → service → Docker → Chromium → transfert R2 → deux espac
     if(process.env.HWS_QA_DIR) await b.page.screenshot({path:join(process.env.HWS_QA_DIR,'versions-mobile.png'),fullPage:true});
     assert.equal(await b.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     const popup=b.page.waitForEvent('popup');
-    await b.page.getByRole('button',{name:'Déployer mon site'}).tap();
+    await b.page.getByRole('button',{name:'Publier',exact:true}).tap();
+    assert.equal((await hosting(b)).current,undefined);
+    await b.page.getByRole('button',{name:'Confirmer la publication'}).tap();
     const deployed=await popup;
     await deployed.getByRole('heading',{name:'Beta'}).waitFor({timeout:15000});
     assert.equal(await deployed.evaluate(()=>window.opener===null),true);
     assert.equal((await hosting(b)).current,other);
     await deployed.close();
     const distinct=await hosting(b);assert.notEqual(distinct.url,live.url);await check(distinct.url,'Beta');
-    await a.page.getByRole('button',{name:'Activité',exact:true}).click();
+    await a.page.getByRole('button',{name:'Discussion',exact:true}).click();
+    await a.page.getByRole('button',{name:'Options avancées'}).click();
     const button=name=>a.page.getByRole('button',{name,exact:true});
     const before=await state(a);
     const edit={action:'save',revision:before.revision,path:'main.jsx',text:'interdit'};
@@ -184,7 +189,7 @@ test('Studio → service → Docker → Chromium → transfert R2 → deux espac
     const chooser=a.page.waitForEvent('filechooser');await upload.click();
     const png=await a.page.screenshot({clip:{x:0,y:0,width:64,height:48}});
     await (await chooser).setFiles({name:'visuel.png',mimeType:'image/png',buffer:png});
-    await a.page.getByText(/Ajouté au projet : public\/images\/visuel.webp/).waitFor();
+    await a.page.getByText(/1 photo ajoutée/).waitFor();
     const imagePath='/image?path=public%2Fimages%2Fvisuel.webp';
     const saved=await api(a.page,a.base+imagePath);assert.equal(saved.status(),200);assert.equal(saved.headers()['content-type'],'image/webp');
     assert.equal((await api(b.page,a.base+imagePath)).status(),404);
@@ -192,12 +197,11 @@ test('Studio → service → Docker → Chromium → transfert R2 → deux espac
     await a.page.getByRole('button',{name:'Fichiers',exact:true}).click();
     for(const name of ['public','images','visuel.webp'])await a.page.getByRole('button',{name,exact:true}).click();
     await a.page.getByRole('img',{name:'public/images/visuel.webp'}).evaluate(img=>img.decode());
-    await a.page.getByRole('button',{name:'Activité',exact:true}).click();
+    await a.page.getByRole('button',{name:'Discussion',exact:true}).click();
     const beforeBuild=await state(a);assert.equal(beforeBuild.imagesAdded,true);
     await a.page.getByRole('button',{name:'Recompiler sans appel IA'}).click();
     await a.page.getByLabel('Dossier de sortie').fill('dist');
     await a.page.getByRole('button',{name:'Autoriser cette compilation'}).click();
-    await button('Journal').click();
     await a.page.getByText('Aperçu compilé · contrôles techniques effectués',{exact:true}).last().waitFor();
     for(let n=0;n<100&&(await state(a)).selected===beforeBuild.selected;n++)await new Promise(r=>setTimeout(r,200));
     const afterBuild=await state(a);assert.notEqual(afterBuild.selected,beforeBuild.selected);
@@ -235,7 +239,7 @@ test('Studio → service → Docker → Chromium → transfert R2 → deux espac
     const frame=c.page.frameLocator('iframe[title="Aperçu isolé du projet"]');
     await frame.getByRole('button',{name:'Tester SSR'}).click();await frame.getByText('Réussi').waitFor();
     await c.page.getByRole('button',{name:'Arrêter le serveur'}).click();
-    await c.page.getByText(/Aucun aperçu isolé/).waitFor();
+    await c.page.getByText(/Votre aperçu apparaîtra ici/).waitFor();
     assert.equal((await hosting(c)).generation,0);
   } finally {await browser?.close();await worker?.stop();await agent.stop();}
 });
