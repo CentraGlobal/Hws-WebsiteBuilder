@@ -53,6 +53,8 @@ Les étapes 2 à 4 exigent la variable de build `HWS_CONVERSATIONS_DB_ID` de pr�
 
 ### Vérifications de sortie
 
+Après déploiement, exécuter `node scripts/check-staging-access.mjs` pour vérifier, sans session, que le Studio, ses API et l’aperçu redirigent vers la connexion Access du compte attendu. Le script ne suit pas les redirections. Vérifier séparément dans le tableau de bord que chaque application couvre son hôte exact et utilise exclusivement la politique des testeurs HWS. Tester ensuite la connexion avec chacune des identités autorisées.
+
 `npm run build`, `npm run check:remote` (tests de configuration et simulations Wrangler de l’initialisation puis des quatre Workers), `npm run test:remote` (émulation et Docker). Ne jamais déployer les configurations de test sous `.wrangler`. En préproduction, vérifier les SHA, les refus hors session et hors périmètre, la réplication D1, le contrôle des coûts, les deux tailles Chromium et la restauration sans nouvel appel au modèle. Confirmer le fonctionnement depuis un autre appareil, navigateur initial fermé et Mac éteint. Aucune simulation locale ne valide cette dernière étape.
 
 ## Phase 2 — comptes et permissions
