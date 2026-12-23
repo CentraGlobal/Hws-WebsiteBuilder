@@ -40,8 +40,14 @@ test('La préproduction reste fermée par défaut, sans IA, diffusion, ni config
 });
 
 test('Exposition et IA indépendantes ; la simulation ignore les options distantes',()=>{
-  const access={...settings,HWS_STAGING_ACCESS_READY:'1'};
-  const {studio,agent,preview}=temporaryConfigs(access);
+  const access={...settings,HWS_STAGING_ACCESS_READY:'1',HWS_STAGING_STUDIO_AUD:'a'.repeat(64),HWS_STAGING_PREVIEW_AUD:'b'.repeat(64)};
+  assert.throws(()=>temporaryConfigs({...access,HWS_STAGING_STUDIO_AUD:undefined}));
+  assert.throws(()=>temporaryConfigs({...access,HWS_STAGING_PREVIEW_AUD:access.HWS_STAGING_STUDIO_AUD}));
+  const {studio,agent,preview,auth}=temporaryConfigs(access);
+  assert.equal(auth.name,studio.services[0].service);
+  assert.equal(auth.vars.HWS_ACCESS_AUD,access.HWS_STAGING_STUDIO_AUD);
+  assert.equal(preview.vars.HWS_ACCESS_AUD,access.HWS_STAGING_PREVIEW_AUD);
+  assert.ok(!auth.workers_dev&&!auth.preview_urls&&!auth.services&&!auth.routes);
   assert.ok(studio.workers_dev&&preview.workers_dev&&!agent.workers_dev);
   assert.equal(agent.vars.AI_MODE,'off');
   const ai=temporaryConfigs({...settings,HWS_STAGING_ENABLE_AI:'1'});

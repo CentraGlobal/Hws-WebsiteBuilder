@@ -12,7 +12,7 @@ import { recordRequest } from './observability';
 import { currentPublication, draftMedia, draftMediaPrefix, draftVariant, inspectHtml, publish, renderPublished, unpublish } from './publication';
 import { getVersions, restoreVersion, saveVersion } from './versions';
 import { authenticate, liveRuntime, matchRuntime, type AuthEnv } from './runtime';
-import {accountRoute,authorizedRequest,identityService} from './accounts';
+import {accountRoute,authorizedRequest,identityService,stagingSession} from './accounts';
 import { addTopup, commerceMode, debit, developmentProjectLimit, getSubscription, revokeTopup, settle, status, updateSubscription, wallet, type SubscriptionState } from './commerce';
 import { signedEvent, stripeAction, stripeConfig, StripeClient, type StripeEnv } from './stripe';
 import { chargeIds, type Charge, type CommerceSummary } from '../site/commerce';
@@ -618,6 +618,12 @@ async function stripeWebhook(request: Request, env: Env) {
 }
 
 async function handleEditor(request: Request, url: URL, env: Env, local: boolean): Promise<Response> {
+  const staging=!local&&env.HWS_STUDIO_ONLY==='1'?await stagingSession(request,env):null;
+  if(staging){
+    request=authorizedRequest(request,staging.identity,true);
+    if(url.pathname==='/api/account'&&request.method==='GET')return json({enabled:true,profile:staging.profile});
+    if(url.pathname==='/api/account'||url.pathname.startsWith('/api/account/'))return closed();
+  }
   if (url.pathname.startsWith('/s/')) return local ? renderPublished(request, env.PUBLIC_FILES, publicAccountCheck(env)) : closed();
   if (url.pathname === '/robots.txt') return robots();
   if (editorRoute.test(url.pathname)) return env.ASSETS.fetch(new Request(new URL('/', url), request));
@@ -631,9 +637,9 @@ async function handleEditor(request: Request, url: URL, env: Env, local: boolean
   if (!local||env.HWS_ACCOUNTS==='1') {
     if (!directory) throw new HttpError(404, 'Route inconnue.');
     if(!local&&!liveRuntime(env))return closed();
-    const session = await authenticate(request, identityService(env,local));
+    const session = staging?.identity??await authenticate(request, identityService(env,local));
     const stub = env.PROJECT_DIRECTORIES.getByName(`hws:${session.workspaceId}`);
-    return stub.fetch(authorizedRequest(request,session,env.HWS_ACCOUNTS==='1'));
+    return stub.fetch(staging?request:authorizedRequest(request,session,env.HWS_ACCOUNTS==='1'));
   }
   const id = request.headers.get('Cookie')?.match(sessionToken)?.[1];
   const newSession = !id && url.pathname === '/api/projects' && request.method === 'GET';

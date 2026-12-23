@@ -21,7 +21,7 @@ export default function Accounts({profile}:{profile?:Profile}){
   const heading=useRef<HTMLHeadingElement>(null);
   useEffect(()=>{heading.current?.focus();},[step]);
   useEffect(()=>{
-    if(profile?.role!=='owner')return;
+    if(profile?.role!=='owner'||profile.provider==='access')return;
     const controller=new AbortController();
     void projectsApi.list(controller.signal).then(({projects})=>setSites(projects.filter(p=>!p.archived).map(p=>({id:p.id,name:p.automation?.name??p.summary?.name??p.id}))),()=>{if(!controller.signal.aborted)setError('Liste des sites indisponible.');});
     return ()=>controller.abort();
@@ -49,6 +49,15 @@ export default function Accounts({profile}:{profile?:Profile}){
   const code=['verify','challenge','reset'].includes(step);
   const alerts=<>{error&&<p role="alert" className="inline-error">{error}</p>}{note&&<p role="status">{note}</p>}</>;
   const team=profile?.role==='owner';
+  if(profile?.provider==='access')return <div className="dashboard-shell account-shell">
+    <header><Brand/><AppearanceControl/></header>
+    <main className="account-login"><section className="account-box">
+      <h1>Mon espace privé</h1><p>{profile.email}</p>
+      <p>La connexion à cet espace de préproduction est gérée par Cloudflare Access.</p>
+      <div className="account-line"><a className="button quiet" href="/">Mes sites</a>
+        <a className="button secondary" href="/cdn-cgi/access/logout">Déconnexion</a></div>
+    </section></main><StudioFooter/>
+  </div>;
   return <div className="dashboard-shell account-shell">
     <header><Brand/><AppearanceControl/></header>
     {!profile?<main className="account-login">

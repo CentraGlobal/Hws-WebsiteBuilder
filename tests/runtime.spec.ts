@@ -1,10 +1,32 @@
 import { expect, test } from '@playwright/test';
 import { authenticate, liveRuntime, matchRuntime, type AuthEnv } from '../src/edge/runtime';
+import { authorizedRequest, stagingSession } from '../src/edge/accounts';
 
 const studio = 'https://studio.example.test';
 const delivery = 'https://sites.example.test';
 const binding = (handle: (req: Request) => Promise<Response>) => ({ fetch: handle } as NonNullable<AuthEnv['HWS_AUTH']>);
 const configured: AuthEnv = { HWS_RUNTIME: 'authenticated', HWS_STUDIO_ORIGIN: studio, HWS_PUBLIC_ORIGIN: delivery, HWS_AUTH: binding(async () => Response.json({ workspaceId: 'org_001', role: 'editor' })) };
+
+test('Access : seul le service privé reçoit la preuve et le contexte reste obligatoire pour écrire',async()=>{
+  const contextId='c'.repeat(43),workspaceId='access_'+'a'.repeat(43);
+  const env={HWS_AUTH:binding(async req=>{
+    expect(req.url).toBe('https://hws-auth.internal/session');
+    expect([...req.headers.keys()]).toEqual(['cf-access-jwt-assertion']);
+    return Response.json({workspaceId,contextId,email:'a@example.test'});
+  })};
+  const headers={'Cf-Access-Jwt-Assertion':'fiction','Cf-Access-Authenticated-User-Email':'b@example.test',
+    Cookie:'fiction',Authorization:'fiction','X-HWS-Trusted-Workspace':'forged'};
+  const req=new Request(studio+'/api/projects',{method:'POST',headers});
+  const {identity,profile}=await stagingSession(req,env);
+  expect(profile.email).toBe('a@example.test');
+  expect(()=>authorizedRequest(req,identity,true)).toThrow(/session/);
+  req.headers.set('X-HWS-Context',contextId);
+  const trusted=authorizedRequest(req,identity,true);
+  expect(trusted.headers.get('X-HWS-Trusted-Workspace')).toBe(workspaceId);
+  for(const key of ['Cookie','Authorization','Cf-Access-Jwt-Assertion','Cf-Access-Authenticated-User-Email'])expect(trusted.headers.has(key)).toBe(false);
+  await expect(stagingSession(new Request(studio),env)).rejects.toMatchObject({status:403});
+  await expect(stagingSession(new Request(studio,{headers}),{HWS_AUTH:binding(async()=>new Response(null,{status:403}))})).rejects.toMatchObject({status:403});
+});
 
 test('Studio provisoire : origine exacte, identité obligatoire et aucune origine de diffusion',()=>{
   const origin='https://hws-site-builder-staging.validation.workers.dev';

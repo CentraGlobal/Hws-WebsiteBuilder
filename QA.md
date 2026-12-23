@@ -1,5 +1,19 @@
 # Vérifications — HWS Studio
 
+## Phase 3 — moteur privé, 23 décembre 2026
+
+- Connexion Workers Builds acceptée pour `hws-site-builder-agent-staging`, branche `main` uniquement, builds de prévisualisation désactivés. Le lancement manuel `c806283a` n’avait pas de SHA dans ses métadonnées : arrêt avant compilation. La relance [159e134e](https://dash.cloudflare.com/0cc2146a799721aa121edfcc4aa6cd1e/workers/services/view/hws-site-builder-agent-staging/production/builds/159e134e-580b-4762-8245-d2bc315e2eb4) a vérifié la branche et le SHA complet du dépôt cloné (`git rev-parse HEAD`, commit `339d4d5`), puis réussi à 11:01:59 UTC.
+- Version `9dbfeea8` à 100 %, migration `v1`, entrée `StudioAgent`, objets `CloudProject` et `BuildContainer`, liaisons `PRIVATE_FILES` vers le R2 privé et `STUDIO_ACCESS` vers `AgentAccess` vérifiés. Aucune route ni domaine personnalisé. `workers.dev` et URL de prévisualisation désactivés. `AI_MODE=off`.
+- Application `hws-site-builder-build-staging` créée avec la politique `durable_object`, espace de noms conforme à `BUILDS`, image `kit` référencée par empreinte `sha256:413fc125c3f6d2c2cca283c0b2cb7ceb8868f4512a3e79c80cf7ba3b12d4651e`. Zéro instance active au contrôle. Démarrage d’une VM, compilation et navigation distantes à tester.
+- Studio toujours en initialisation `9b4dbd91`. Workers d’identité et de rendu absents ; aucune application Access trouvée sur les deux hôtes. La suite locale `npm run test:e2e -- --reporter=dot --quiet` a réussi (113 tests) avec les changements locaux de préproduction ; elle ne valide pas le flux distant.
+
+## Phase 3 — préproduction Centra Global, 22 décembre 2026
+
+- [Commit 339d4d5](https://github.com/CentraGlobal/Hws-WebsiteBuilder/commit/339d4d52a3eb5a9f0aa1eef3195383d4e2150615) : [Workers Builds](https://github.com/CentraGlobal/Hws-WebsiteBuilder/runs/157540064213) réussi ; [Verify builder](https://github.com/CentraGlobal/Hws-WebsiteBuilder/actions/runs/51026670550) réussi après relance. La version `9b4dbd91` à 100 % correspond uniquement à l’initialisation fermée `AgentAccess`. Origines, prévisualisations et déclencheur automatique désactivés.
+- D1 `hws-site-builder-conversations-staging` : création en WEUR, `site_messages` créée selon `src/edge/conversations.ts`, contrôle SQL des sept colonnes et de la clé primaire composite. R2 `hws-site-builder-private-staging` : Standard WEUR, domaine géré désactivé, zéro domaine personnalisé. Aucun flux applicatif distant testé.
+- Tentative de déploiement `hws-site-builder-agent-staging` : le tableau de bord exige un administrateur du compte pour créer la connexion Workers Builds. Annulation automatique du Worker temporaire confirmée, aucun build ni conteneur du moteur. Aucune application Access trouvée pour les deux hôtes prévus. Studio complet, prévisualisation et génération IA indisponibles à cette date.
+- Préparation locale ultérieure au commit : `npm run check`, `npm run build`, `npm run check:remote` (six tests et cinq simulations), `npm run test:remote` (deux scénarios locaux), `npm run test:accounts` (deux tests) et `npm run test:e2e -- tests/runtime.spec.ts --reporter=dot --quiet` (quatre tests) réussis. Identités de test signées localement, liaison d’identité simulée ; aucune session réelle Access testée.
+
 ## Phase 3 — initialisation privée et intégration Git, 21 décembre 2026
 
 - Dans le navigateur, Workers Builds ne proposait que `centra-website` pour CentraGlobal. Le dépôt privé HWS est absent du sélecteur ; `main` sur GitHub pointe toujours sur `392b9e5`. L’administration des installations GitHub demande une connexion. Aucun changement de permission, envoi Git ou déploiement.

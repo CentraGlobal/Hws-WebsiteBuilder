@@ -1,9 +1,26 @@
+import {z} from 'zod';
 import {accountReply,commands,type Command,type Principal} from '../site/accounts';
 import {HttpError,json,readBytes,readJson} from './http';
 import type {AuthEnv} from './runtime';
 import {authenticate} from './runtime';
 
 const offline=()=>new HttpError(503,'Le service de comptes est indisponible.');
+const accessSession=z.strictObject({workspaceId:z.string().regex(/^access_[\w-]{43}$/),
+  contextId:z.string().regex(/^[\w-]{43}$/),email:z.email().max(254)});
+
+export async function stagingSession(req:Request,env:AuthEnv){
+  const assertion=req.headers.get('Cf-Access-Jwt-Assertion');
+  if(!assertion||assertion.length>8192||!env.HWS_AUTH)throw new HttpError(403,'Accès privé requis.');
+  const result=await env.HWS_AUTH.fetch(new Request('https://hws-auth.internal/session',{
+    headers:{'Cf-Access-Jwt-Assertion':assertion},redirect:'error',signal:AbortSignal.timeout(4000),
+  })).catch(()=>{throw offline();});
+  if(!result.ok)throw new HttpError(403,'Accès privé refusé.');
+  const {workspaceId,contextId,email}=accessSession.parse(await readJson(result,2048));
+  const identity={workspaceId,contextId,role:'owner' as const};
+  const profile={contextId,email,name:email.split('@')[0].slice(0,70),role:identity.role,
+    provider:'access' as const,twoFactor:false,active:null,shared:[],members:[]};
+  return {identity,profile};
+}
 export function identityService(env:AuthEnv,local:boolean):NonNullable<AuthEnv['HWS_AUTH']>{
   if(!local&&env.HWS_AUTH)return env.HWS_AUTH;
   const origin=env.HWS_AUTH_LOCAL_ORIGIN,key=env.HWS_AUTH_LOCAL_KEY;
@@ -71,6 +88,7 @@ export function authorizedRequest(request:Request,user:Principal,accounts:boolea
   }
   const trusted=new Request(request);
   trusted.headers.delete('Cookie');trusted.headers.delete('Authorization');
+  for(const name of [...trusted.headers.keys()])if(name.toLowerCase().startsWith('cf-access-'))trusted.headers.delete(name);
   trusted.headers.set('X-HWS-Trusted-Workspace',user.workspaceId);
   trusted.headers.set('X-HWS-Trusted-Role',user.role);
   trusted.headers.set('X-HWS-Trusted-Project',user.projectId??'');

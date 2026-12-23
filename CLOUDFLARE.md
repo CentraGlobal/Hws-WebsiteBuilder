@@ -2,10 +2,11 @@
 
 ## Phase 3 — préproduction Cloudflare sans VPS
 
-**État : validation locale uniquement.** `npm run build:temporary` prépare trois configurations dans `.cloudflare/`, sans les déployer. `HWS_WORKERS_SUBDOMAIN` est le libellé existant du compte Centra Global (défaut `imad-0cc`), `HWS_CONVERSATIONS_DB_ID` l’UUID de la D1 dédiée. Ne pas renommer le sous-domaine, modifier le DNS, activer Stripe, publier des sites clients ou importer des brouillons dans cette recette.
+**État au 23 décembre 2026 : initialisation privée, D1, R2, moteur et image du conteneur vérifiés chez Cloudflare.** Le moteur est privé et les inférences sont désactivées. L’identité, le Studio complet et le rendu protégé restent à déployer avant les tests d’exécution distants. Voir `QA.md`. `npm run build:temporary` prépare quatre configurations dans `.cloudflare/`, sans les déployer. `HWS_WORKERS_SUBDOMAIN` est le libellé existant du compte Centra Global (défaut `imad-0cc`), `HWS_CONVERSATIONS_DB_ID` l’UUID de la D1 dédiée. Ne pas renommer le sous-domaine, modifier le DNS, activer Stripe, publier des sites clients ou importer des brouillons dans cette recette.
 
 | Configuration | Destination prévue | Fonction |
 |---|---|---|
+| `temporary-auth.json` | `hws-site-builder-auth-staging`, sans route ni `workers.dev` | Identité privée par assertion signée de l’application Access du Studio. |
 | `temporary-studio.json` | `hws-site-builder-staging.imad-0cc.workers.dev` | Interface, session obligatoire via `hws-site-builder-auth-staging`, droits par projet et réplique `hws-site-builder-conversations-staging`. |
 | `temporary-agent.json` | `hws-site-builder-agent-staging`, sans route ni `workers.dev` | Entrée nommée `StudioAgent` du binding `HWS_AGENT`. Appels privés `STUDIO_ACCESS` vers `AgentAccess` pour les droits du projet et la copie des messages. |
 | `temporary-preview.json` | `hws-site-builder-preview.imad-0cc.workers.dev` | GET/HEAD uniquement. `RENDER` vise l’entrée de rendu, pas `StudioAgent`. Aucun cookie transféré. |
@@ -18,12 +19,18 @@
 
 Chaque opération démarre un conteneur, fournit du JSON à `/kit/job.mjs` par l’entrée standard puis demande sa destruction, même sur erreur. Aucune clé IA, session, instruction privée, liaison de stockage ou donnée d’un autre site ne doit entrer dans la VM. Le [contrat Cloudflare exec](https://developers.cloudflare.com/containers/api/durable-object-container/) ne garantit pas la restriction des privilèges Linux par UID avec cette politique. La frontière est la VM, jamais les permissions des fichiers. Confirmer sur le service réel l’absence de réseau et de données résiduelles entre deux opérations. Réserver cette recette aux données fictives.
 
-Le rendu vérifie le lien temporaire (30 minutes, renouvelé à la lecture après expiration, remplacé à la sélection d’un nouvel export). Le lien seul accorde la lecture pendant sa durée de vie : ne jamais le journaliser ou le communiquer. Vérifier la politique Access, le fonctionnement en iframe, le cloisonnement CSP et l’absence de cache sur les deux origines avant ouverture.
+Le rendu de préproduction vérifie d’abord l’identité Access de l’application d’aperçu, puis le lien temporaire (30 minutes, remplacé à la sélection d’un nouvel export). Le lien reste une capacité de lecture entre personnes autorisées par Access : ne jamais le journaliser ou le communiquer. Vérifier la politique Access, le fonctionnement en iframe, le cloisonnement CSP et l’absence de cache sur les deux origines avant ouverture.
+
+### Identité réservée à la préproduction
+
+Dans Zero Trust, créer deux applications Access distinctes, une par hôte exact du tableau, sur tous les chemins. Limiter chaque politique aux adresses des testeurs approuvés ; aucune règle de contournement. Vérifier que l’émetteur du compte correspond à `https://centraglobal.cloudflareaccess.com`. Copier les identifiants d’audience des deux applications dans `HWS_STAGING_STUDIO_AUD` et `HWS_STAGING_PREVIEW_AUD` sur les builds concernés. Ce sont des identifiants de configuration, jamais les assertions des utilisateurs. Le générateur refuse d’ouvrir les origines sans deux audiences différentes. Un service déployé sans son audience refuse les requêtes.
+
+`HWS_AUTH` valide la signature et les claims de l’assertion du Studio pour chaque requête, sans accepter une identité déclarée par le navigateur. Chaque sujet Access dispose de son propre espace de test, le contexte change avec la session. La déconnexion passe par Access. Ce mode n’offre ni inscriptions publiques, ni invitations, ni changement des mots de passe : il reste propre à la préproduction et ne remplace pas le service de comptes commercial. Le Worker de rendu vérifie son audience séparément et ne transmet aucun en-tête d’identité au moteur.
 
 ### Conditions à réunir avant activation
 
 1. Confirmer les droits Workers Builds sur Centra Global, l’autorisation de déployer, le budget et les [tarifs Containers](https://developers.cloudflare.com/containers/platform/pricing/). Ne pas changer d’abonnement. Vérifier la disponibilité des noms dédiés sans remplacer d’infrastructure existante. Autoriser seulement le dépôt privé du SaaS en complément des accès Git existants.
-2. Préparer la D1 et le R2 privés dédiés, le service `HWS_AUTH` étendu et Access. Résoudre les liaisons circulaires Studio/moteur avec des entrées provisoires privées sans route refusant les requêtes. Valider les entrées nommées des deux côtés avant d’ouvrir les origines protégées.
+2. Vérifier la D1 et le R2 privés dédiés, le service `HWS_AUTH` et les deux politiques Access. Valider les entrées nommées des deux côtés avant d’ouvrir les origines protégées.
 3. Réserver `AI_GATEWAY_ID` et `AI_GATEWAY_TOKEN` au Worker privé, par secrets Cloudflare. `gateway-local` est le nom du mode de l’adaptateur et non une connexion au Mac. Pour l’Architecte, `HWS_PROFILE_VERSION` doit correspondre à l’empreinte du corpus dans R2 privé, sous `profiles/<empreinte>.json`, jamais dans Git. Sans autorisation d’inférence, ne pas activer de modèle facturable.
 
 ### Premier démarrage depuis le navigateur
@@ -32,10 +39,13 @@ Le [déploiement des conteneurs par Workers Builds](https://developers.cloudflar
 
 Une [liaison de service](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/#deployment) exige que la cible existe. Le Studio et l’agent s’appellent mutuellement. Initialiser le Studio **une seule fois, sur un nom neuf**, avec `bootstrap.mjs` qui refuse les requêtes, les droits et les écritures. Ne jamais appliquer cette configuration à un Studio déjà actif. Après ce premier build, désactiver le déclencheur provisoire jusqu’à son remplacement par les réglages définitifs du Studio.
 
+Pour chaque build verrouillé, préfixer la commande de compilation par `test "$WORKERS_CI_BRANCH" = main && test "$(git rev-parse HEAD)" = <SHA_COMPLET_VALIDÉ> &&` en remplaçant le marqueur par les 40 caractères du commit autorisé. Un lancement manuel peut avoir un champ `commit_hash` vide. Actualiser le verrou à chaque changement de version, y compris sur le moteur avant un nouveau push sur `main`.
+
 | Ordre et projet | Build command | Deploy command |
 |---|---|---|
 | 1. `hws-site-builder-staging` (initialisation, aucune route) | `node scripts/temporary-studio.mjs --bootstrap` | `npx wrangler deploy --config .cloudflare/temporary-bootstrap.json` |
 | 2. `hws-site-builder-agent-staging` | `npm run build:temporary` | `npx wrangler deploy --config .cloudflare/temporary-agent.json` |
+| 2 bis. `hws-site-builder-auth-staging` | `npm run build:temporary` | `npx wrangler deploy --config .cloudflare/temporary-auth.json` |
 | 3. `hws-site-builder-staging` (remplacer les réglages de l’étape 1, après validation du service d’identité) | `npm run build:temporary` | `npx wrangler deploy --config .cloudflare/temporary-studio.json` |
 | 4. `hws-site-builder-preview` | `npm run build:temporary` | `npx wrangler deploy --config .cloudflare/temporary-preview.json` |
 
@@ -43,7 +53,7 @@ Les étapes 2 à 4 exigent la variable de build `HWS_CONVERSATIONS_DB_ID` de pr�
 
 ### Vérifications de sortie
 
-`npm run build`, `npm run check:remote` (tests de configuration et simulations Wrangler de l’initialisation puis des trois Workers), `npm run test:remote` (émulation et Docker). Ne jamais déployer les configurations de test sous `.wrangler`. En préproduction, vérifier les SHA, les refus hors session et hors périmètre, la réplication D1, le contrôle des coûts, les deux tailles Chromium et la restauration sans nouvel appel au modèle. Confirmer le fonctionnement depuis un autre appareil, navigateur initial fermé et Mac éteint. Aucune simulation locale ne valide cette dernière étape.
+`npm run build`, `npm run check:remote` (tests de configuration et simulations Wrangler de l’initialisation puis des quatre Workers), `npm run test:remote` (émulation et Docker). Ne jamais déployer les configurations de test sous `.wrangler`. En préproduction, vérifier les SHA, les refus hors session et hors périmètre, la réplication D1, le contrôle des coûts, les deux tailles Chromium et la restauration sans nouvel appel au modèle. Confirmer le fonctionnement depuis un autre appareil, navigateur initial fermé et Mac éteint. Aucune simulation locale ne valide cette dernière étape.
 
 ## Phase 2 — comptes et permissions
 

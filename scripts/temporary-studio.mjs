@@ -20,6 +20,14 @@ const bootstrap={...base,name,main:'../runner/cloudflare/bootstrap.mjs'};
 if(bootstrapOnly)return {bootstrap};
 const settings=dry?{}:env;
 const expose=flag.parse(settings.HWS_STAGING_ACCESS_READY)==='1';
+const audience=z.string().regex(/^[a-f0-9]{64}$/).optional();
+const studioAud=audience.parse(settings.HWS_STAGING_STUDIO_AUD);
+const previewAud=audience.parse(settings.HWS_STAGING_PREVIEW_AUD);
+if((studioAud&&studioAud===previewAud)||(expose&&(!studioAud||!previewAud))){
+  throw Error('Deux applications Access distinctes sont requises pour ouvrir la préproduction.');
+}
+const auth={...base,name:'hws-site-builder-auth-staging',main:'../runner/cloudflare/auth.mjs',
+  vars:{HWS_ACCESS_AUD:studioAud??''}};
 const inference=flag.parse(settings.HWS_STAGING_ENABLE_AI)==='1';
 const subdomain=z.literal('imad-0cc').default('imad-0cc').parse(settings.HWS_WORKERS_SUBDOMAIN);
 const label=dry?'validation':subdomain;
@@ -30,7 +38,7 @@ const config={
   vars:{HWS_RUNTIME:'authenticated',HWS_STUDIO_ONLY:'1',HWS_ACCOUNTS:'1',AI_MODE:'off',
     HWS_STUDIO_ORIGIN:`https://${name}.${label}.workers.dev`,
     HWS_AGENT_PREVIEW_ORIGINS:`https://hws-site-builder-preview.${label}.workers.dev`},
-  services:[{binding:'HWS_AUTH',service:'hws-site-builder-auth-staging'},
+  services:[{binding:'HWS_AUTH',service:auth.name},
     {binding:'HWS_AGENT',service:'hws-site-builder-agent-staging',entrypoint:'StudioAgent'}],
   durable_objects:{bindings:[{name:'WORKSPACES',class_name:'Workspace'},{name:'PROJECT_DIRECTORIES',class_name:'ProjectDirectory'}]},
   d1_databases:[{binding:'HWS_CONVERSATIONS',database_name:'hws-site-builder-conversations-staging',database_id:d1}],
@@ -47,9 +55,9 @@ const agent={...base,name:'hws-site-builder-agent-staging',main:'../runner/cloud
   containers:[{name:'hws-site-builder-build-staging',class_name:'BuildContainer',scheduling_policy:'durable_object',
     images:{kit:{dockerfile:'../runner/sandbox/Dockerfile',build_context:'../runner/sandbox'}},observability:{enabled:false}}],
 };
-const preview={...base,name:'hws-site-builder-preview',main:'../runner/cloudflare/preview.mjs',workers_dev:expose,
-  vars:{PREVIEW_ORIGIN:agent.vars.PREVIEW_ORIGIN},services:[{binding:'RENDER',service:agent.name}]};
-return {...(dry?{bootstrap}:{}),studio:config,agent,preview};
+const preview={...base,name:'hws-site-builder-preview',main:'../runner/cloudflare/protected-preview.mjs',workers_dev:expose,
+  vars:{PREVIEW_ORIGIN:agent.vars.PREVIEW_ORIGIN,HWS_ACCESS_AUD:previewAud??''},services:[{binding:'RENDER',service:agent.name}]};
+return {...(dry?{bootstrap}:{}),studio:config,auth,agent,preview};
 }
 
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){

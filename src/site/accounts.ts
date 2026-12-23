@@ -21,7 +21,7 @@ export const commands={
 };
 export type Command=keyof typeof commands;
 const grant=z.object({id:z.uuid(),email,role:memberRole,projectId:z.uuid().nullable(),accepted:z.boolean()});
-export const profile=z.object({name,email,role,contextId:id,projectId:z.uuid().optional(),twoFactor:z.boolean(),
+export const profile=z.object({name,email,role,contextId:id,projectId:z.uuid().optional(),twoFactor:z.boolean(),provider:z.literal('access').optional(),
   active:z.uuid().nullable(),shared:z.array(grant),members:z.array(grant)});
 export type Profile=z.infer<typeof profile>;
 export const accountReply=z.object({step:z.enum(['verify','login','challenge','reset','done']).optional(),profile:profile.nullable().optional()});
