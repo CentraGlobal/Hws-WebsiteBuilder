@@ -10,6 +10,8 @@ import {isolatedKit} from './isolated.mjs';
 import preview from './cloudflare/preview.mjs';
 import {chromium} from 'playwright';
 import {authorize,destinations,resourceReader,renderReference} from './cloudflare/reference.mjs';
+import {mediaIssue,searchImages} from './cloudflare/media.mjs';
+import {saveBinary,servePreview} from './cloudflare/versions.mjs';
 
 const reference='https://hotel.example.org/';
 const prompt=`Référence fictive ${reference} avec mes photos du jardin.`;
@@ -19,7 +21,7 @@ async function externalView(options){
   const signal=AbortSignal.timeout(20000);
   const read=resourceReader(signal,{resolve:async()=>['93.184.216.34'],request:async(url,init)=>{
     assert.equal(init.credentials,'omit');assert.equal(init.redirect,'manual');
-    if(url===reference)return new Response(fixtureHtml,{headers:{'Content-Type':'text/html'}});
+    if(url===reference)return new Response(options.html??fixtureHtml,{headers:{'Content-Type':'text/html'}});
     if(url===reference+'jardin.png')return new Response(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64'),{headers:{'Content-Type':'image/png'}});
     assert.equal(url,reference+'theme.css');
     return new Response('body{background:#369} h1{font-size:42px}',{headers:{'Content-Type':'text/css'}});
@@ -52,6 +54,46 @@ test('Chromium : lecture du CSS, interaction, page partielle et capture mobile s
   assert.match(view.report.text,/Ouvert/);assert.equal(view.report.partial,true);
   assert.equal(view.report.styles.find(item=>item.tag==='H1').size,'42px');
   assert.equal(view.capture.width,390);assert.match(view.capture.jpeg,/^\/9j\//);
+});
+
+test('Inventaire : ouverture, CSS, défilement, vidéo, polices, URL redimensionnées et exclusion des liens signés',async()=>{
+  const html=`<html><body style="height:2400px"><h1>Jardin</h1><div id="intro" style="position:fixed;inset:0;z-index:100">Ouverture</div>
+    <div style="height:180px;background-image:url(/hero.avif?w=900&quality=80)"></div>
+    <video poster="/poster.jpg"><source src="/intro.mp4"></video><link rel="preload" as="font" href="/text.woff2">
+    <img src="/private.jpg?token=private"><script>setTimeout(()=>document.querySelector('#intro').remove(),950);
+    addEventListener('scroll',()=>{if(scrollY>500)document.body.insertAdjacentHTML('beforeend','<img data-src="/lazy.png">')})</script></body></html>`;
+  const {inventory,report}=await externalView({width:1440,html});
+  assert.ok(report.settled);assert.doesNotMatch(report.text,/Ouverture/);
+  const urls=inventory.map(m=>m.src);
+  for(const file of ['hero.avif?w=900&quality=80','poster.jpg','intro.mp4','text.woff2','lazy.png'])assert.ok(urls.includes(reference+file),file);
+  assert.doesNotMatch(JSON.stringify(inventory),/private/);
+  assert.throws(()=>authorize('',reference+'a.png?token=secret',true,[reference+'a.png?token=secret']));
+});
+
+test('Recherche : seules les fiches non sensibles CC0 ou domaine public avec source valide sont proposées',async()=>{
+  const item={url:reference+'garden.png',foreign_landing_url:reference+'credits',license:'cc0',license_url:'https://creativecommons.org/publicdomain/zero/1.0/',mature:false};
+  const request=async(url,opts)=>{
+    assert.equal(new URL(url).origin,'https://api.openverse.org');assert.equal(opts.redirect,'error');
+    return Response.json({results:[item,{...item,url:reference+'a.jpg',license:'by-nc'},{...item,url:reference+'b.jpg',mature:true},{...item,url:'https://127.0.0.1/test.png'}]});
+  };
+  const signal=AbortSignal.timeout(1000);
+  assert.deepEqual((await searchImages('hotel garden',signal,request)).map(m=>m.src),[item.url]);
+  await assert.rejects(searchImages('https://hotel.example.org/',signal,request));
+  assert.ok(mediaIssue({images:{visible:1,placeholders:2}},true));
+  assert.ok(mediaIssue({images:{visible:0}},true));
+  assert.equal(mediaIssue({images:{backgrounds:1}},true),'');
+});
+
+test('Média binaire : stockage privé, type falsifié refusé et lecture vidéo partielle',async()=>{
+  const files=new Map(),bucket={put:async(k,v)=>files.set(k,v)};
+  const body=Buffer.alloc(64);body.write('ftypisom',4);
+  const meta=await saveBinary(bucket,{scope:'test',id:'one'},[],'intro.mp4',{body,type:'video/mp4'});
+  await assert.rejects(saveBinary(bucket,{},[],'font.woff2',{body,type:'font/woff2'}));
+  assert.equal(files.size,1);
+  const state={selected:'demo',ticket:{key:'demo',expires:Date.now()+10000}};
+  const store={get:async key=>key.endsWith('.json')?{json:async()=>({entries:[{path:'intro.mp4',size:64,offset:0,digest:meta.hash}],start:0})}:{arrayBuffer:async()=>body}};
+  const reply=await servePreview(new Request('https://preview.example.org/__hws_preview/test/demo/intro.mp4',{headers:{Range:'bytes=4-7'}}),store,state,'test','https://preview.example.org');
+  assert.equal(reply.status,206);assert.equal(await reply.text(),'ftyp');
 });
 
 test('Cloudflare : aucune commande du moteur ni cookie via le Worker des aperçus',async()=>{
@@ -222,5 +264,13 @@ test('Cloudflare local : Durable Object, alarme, D1, R2, compilation, restaurati
     const fallback=await ask('Analyse https://villa.example.com/',9);
     assert.equal(fallback.steps.at(-1).text,'HTML uniquement.');assert.match(fallback.steps.at(-2).title,/HTML seul/);
     assert.equal(fallback.revision,8);
+  });
+  await t.test('Une page sans photo est corrigée avec un fond local de remplacement et ses crédits',async()=>{
+    assert.equal((await turn(`Remplacement fictif ${reference} avec photos ${reference}manquant.jpg`,10,'build')).status,202);
+    const final=await settle();
+    assert.equal(final.state,'idle',JSON.stringify(final.steps.slice(-9)));
+    assert.equal(final.build.phase,'ready');assert.equal(final.steps.at(-1).text,'Photo de remplacement.');
+    const file=await (await send('/file?path=public/paysage.webp')).json();
+    assert.equal(file.image.credit.license,'cc0');assert.equal(file.image.width,640);
   });
 });

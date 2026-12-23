@@ -41,6 +41,7 @@ export class TestProject extends CloudProject {
     return resourceReader(signal,{resolve:async()=>['93.184.216.34'],request:async url=>{
       if([reference,'https://riad.example.net/fr/','https://villa.example.com/'].includes(url))return new Response('<html><head><title>Rivage</title></head><body>Jardin fictif<script>secretNonVisible()</script></body></html>',{headers:{'content-type':'text/html'}});
       if(url===reference+'jardin.png')return new Response(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64'),{headers:{'content-type':'image/png'}});
+      if(url===reference+'paysage.svg')return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480"><rect width="640" height="480" fill="#003088"/></svg>',{headers:{'content-type':'image/svg+xml'}});
       throw Error('Unexpected reference');
     }});
   }
@@ -51,8 +52,18 @@ export class TestProject extends CloudProject {
     return response.json();
   }
   async catalog(){return {models:[{id:model,vision:false},{id:'fixture/routing',provider:'openai',transport:'chat',vision:true}],agents:['plan','build']};}
+  async search(){return [{src:reference+'paysage.svg',license:'cc0',author:'Fixture',source:reference+'source'}];}
   async allowed(s){return s.scope!=='c'.repeat(64)&&!(s.scope==='d'.repeat(64)&&s.state==='running');}
   async infer({model:selected,messages,tools,captures},signal){
+    if(messages.findLast(m=>m.role==='user')?.content.startsWith('Remplacement fictif')){
+      const prior=messages.filter(m=>m.role==='tool').map(m=>JSON.parse(m.content));
+      if(prior.length===1)return {tool_calls:[call('build_project',{directory:'dist'})]};
+      if(prior.length===2&&prior[1].error?.includes('No substantial'))return {tool_calls:[call('search_images',{subject:'garden'})]};
+      if(prior.length===3)return {tool_calls:[call('import_image',{url:prior[2].results[0].src,path:'public/paysage.webp'}),
+        write('index.html','<html lang="fr"><title>Hôtel</title><h1>Jardin</h1><div style="height:250px;background:url(/paysage.webp)"></div></html>'),call('build_project',{directory:'dist'})]};
+      if(!prior.at(-1).reports?.every(r=>r.images.backgrounds===1))throw Error('No visible background');
+      return {content:'Photo de remplacement.'};
+    }
     if(selected==='fixture/routing'){
       const prompt=messages.findLast(m=>m.role==='user').content;
       if(prompt.startsWith('Link only')&&messages.at(-1).role==='user')return {content:'Lien uniquement.'};
@@ -89,7 +100,7 @@ export class TestProject extends CloudProject {
     if(messages.at(-1).content==='quota')throw Object.assign(Error(),{status:402});
     if(messages.at(-1).content==='plan'){
       const names=tools.map(t=>t.function.name);
-      if(!names.includes('browse_web')||!names.includes('compare_render')||['review_project','import_image','write_file','build_project'].some(n=>names.includes(n)))throw Error('Invalid Plan permissions');
+      if(!names.includes('browse_web')||!names.includes('compare_render')||['review_project','import_image','import_media','write_file','build_project'].some(n=>names.includes(n)))throw Error('Invalid Plan permissions');
       return {tool_calls:[write('forbidden.txt','test')]};
     }
     return {tool_calls:[write('package.json',JSON.stringify({private:true,scripts:{build:'vite build'},dependencies:{vite:this.env.TEST_VITE}})),

@@ -5,6 +5,8 @@ import {scopedAsset} from '../scoped-asset.mjs';
 import {artifactVersion} from '../../src/site/automation.ts';
 import {HttpError,imageType} from '../../src/edge/http.ts';
 import {normalizedImage,journey,proof} from '../kit-contract.mjs';
+import {mediaIssue} from './media.mjs';
+import {ReferenceFailure} from './reference.mjs';
 
 const digest=data=>createHash('sha256').update(data).digest('hex');
 const root=s=>`sites/${s.scope}/${s.id}/`;
@@ -16,10 +18,23 @@ export async function saveImage(bucket,s,files,path,result){
   normalizedImage.parse(result);
   const data=Buffer.from(result.data,'base64');
   if(imageType(data)!==mime(path)||data.toString('base64')!==result.data)throw new HttpError(415,'Invalid image');
-  if(data.length>4000000||files.reduce((n,[,value])=>n+(value.bytes??0),0)+data.length>12000000)throw new HttpError(413,'Image limit');
+  const stored=await saveMedia(bucket,s,files,data);
+  return {...stored,width:result.width,height:result.height};
+}
+export async function saveBinary(bucket,s,files,path,{type,body}){
+  const expected=mime(path);
+  const signatures={'font/woff':'774f4646','font/woff2':'774f4632','font/ttf':'00010000','video/webm':'1a45dfa3'};
+  if(type==='application/font-woff')type='font/woff';
+  const valid=type==='video/mp4'?body.toString('ascii',4,8)==='ftyp'&&/^(isom|iso[2-9]|mp4[12]|avc1|M4V )$/.test(body.toString('ascii',8,12)):
+    body.subarray(0,4).toString('hex')===signatures[type];
+  if(type!==expected||!valid||body.length<32)throw new HttpError(415,'Invalid media');
+  return {...await saveMedia(bucket,s,files,body),binary:true,type};
+}
+async function saveMedia(bucket,s,files,data){
+  if(data.length>4000000||files.reduce((n,[,value])=>n+(value.bytes??0),0)+data.length>12000000)throw new HttpError(413,'Media limit');
   const hash=digest(data);
   await bucket.put(media(s,hash),data);
-  return {bytes:data.length,width:result.width,height:result.height,hash};
+  return {bytes:data.length,hash};
 }
 export async function sourceFiles(bucket,s,files){
   const out=[];
@@ -58,7 +73,7 @@ function pack(rid,assets){
   const size=Buffer.alloc(4);size.writeUInt32BE(header.length);
   return {index:{entries,start:4+header.length},bytes,body:Buffer.concat([size,header,...files])};
 }
-export async function compile({bucket,task,s,files,directory,progress,guard}){
+export async function compile({bucket,task,s,files,directory,progress,guard,expectMedia=false}){
   const started=Date.now();
   const input=await sourceFiles(bucket,s,files);guard();
   const {assets}=await task({task:'compile',files:input,output:directory});guard();
@@ -68,11 +83,16 @@ export async function compile({bucket,task,s,files,directory,progress,guard}){
   for(const width of [390,1440]){
     progress(width);
     const {report,capture}=await inspect(task,assets,{width,route:'/',actions:[]});guard();
-    if(report.errors.length||report.overflow||!report.text.trim())throw Error('Browser check failed');
     reports.push(report);
     checks.push({width,title:report.title,lang:report.lang,h1:report.h1,overflow:false});
     captures.push({source:'preview',revision:s.version,width,jpeg:capture});
   }
+  const issues=reports.flatMap(report=>{
+    const issue=mediaIssue(report,expectMedia);
+    return issue?[`${report.width}px: ${issue}`]:[];
+  });
+  if(issues.length)throw Object.assign(new ReferenceFailure(issues.join(' ').slice(0,235)),{reports});
+  if(reports.some(report=>report.errors.length||report.overflow||!report.text.trim()))throw Error('Browser check failed');
   const meta=artifactVersion.parse({rid,checks,revision:s.version,files:assets.length,bytes:bundle.bytes,
     duration:Date.now()-started,createdAt:new Date().toISOString()});
   // No selected version changes until the entire immutable bundle is readable.
@@ -128,12 +148,19 @@ export async function servePreview(req,bucket,s,id,origin){
   if(!file)return missing();
   const entry=index.get(file),type=mime(file);
   const source=origin+base;
-  const headers={'Content-Type':type,'Content-Security-Policy':`sandbox allow-scripts; default-src 'none'; script-src ${source} 'unsafe-inline'; style-src ${source} 'unsafe-inline'; img-src ${source} data:; font-src ${source} data:; connect-src ${source}; base-uri 'none'; form-action 'none'; worker-src 'none'`,
+  const headers={'Content-Type':type,'Content-Security-Policy':`sandbox allow-scripts; default-src 'none'; script-src ${source} 'unsafe-inline'; style-src ${source} 'unsafe-inline'; img-src ${source} data:; media-src ${source}; font-src ${source} data:; connect-src ${source}; base-uri 'none'; form-action 'none'; worker-src 'none'`,
     'Referrer-Policy':'no-referrer','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Access-Control-Allow-Origin':'*','X-Robots-Tag':'noindex, nofollow'};
+  if(type.startsWith('video/'))headers['Accept-Ranges']='bytes';
   if(req.method==='HEAD'||!entry.size)return new Response(null,{headers});
   const object=await bucket.get(key,{range:{offset:start+entry.offset,length:entry.size}});
   if(!object)return missing();
   const data=Buffer.from(await object.arrayBuffer());
   if(digest(data)!==entry.digest)return missing();
+  const range=type.startsWith('video/')&&req.headers.get('range')?.match(/^bytes=(\d{1,10})-(\d{0,10})$/);
+  if(range){
+    const first=Number(range[1]),last=Math.min(data.length-1,Number(range[2]||data.length-1));
+    if(first>last)return new Response(null,{status:416,headers:{...headers,'Content-Range':`bytes */${data.length}`}});
+    return new Response(data.subarray(first,last+1),{status:206,headers:{...headers,'Content-Range':`bytes ${first}-${last}/${data.length}`}});
+  }
   return new Response(scopedAsset(data,type,base,index),{headers});
 }

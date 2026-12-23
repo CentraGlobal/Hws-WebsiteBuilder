@@ -15,14 +15,22 @@ for (const name of Object.keys(packages)) {
 async function image({data,type,format}) {
   const {default:sharp}=await import('sharp');
   const bytes=Buffer.from(data,'base64');
-  if(!['jpeg','png','webp'].includes(format)||bytes.length>4000000)throw Error('Unsupported image');
+  if(!['jpeg','png','webp'].includes(format)||bytes.length>8000000)throw Error('Unsupported image');
+  if(type==='image/svg+xml'){
+    const svg=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+    if(bytes.length>1000000||/<!DOCTYPE|<!ENTITY|<\s*(?:script|foreignObject|image|embed|iframe|object)\b|\bon\w+\s*=|@import|\bhref\s*=\s*['"](?!#)|url\(\s*['"]?(?!#)/i.test(svg))throw Error('Only static SVG artwork accepted');
+  }
   const decoder=sharp(bytes,{limitInputPixels:32000000,failOn:'warning'});
   const meta=await decoder.metadata();
-  if(!['jpeg','png','webp'].includes(meta.format)||type!==`image/${meta.format}`||meta.pages>1)throw Error('Invalid image');
-  const output=await decoder.rotate().resize({width:2560,height:2560,fit:'inside',withoutEnlargement:true})
-    .toFormat(format,format==='png'?{compressionLevel:8}:{quality:86}).toBuffer({resolveWithObject:true});
-  if(output.data.length>4000000)throw Error('Image too large');
-  return {width:output.info.width,height:output.info.height,data:output.data.toString('base64')};
+  const actual=meta.format==='heif'&&meta.compression==='av1'?'avif':meta.format==='svg'?'svg+xml':meta.format;
+  if(!['jpeg','png','webp','avif','svg+xml'].includes(actual)||type!==`image/${actual}`||meta.pages>1)throw Error('Invalid image');
+  for(const [size,quality] of [[2560,86],[1920,78],[1280,73],[960,68]]){
+    const output=await decoder.clone().rotate().resize({width:size,height:size,fit:'inside',withoutEnlargement:true})
+      .toFormat(format,format==='png'?{compressionLevel:8}:{quality}).toBuffer({resolveWithObject:true});
+    if(output.data.length>4000000||(format==='webp'&&size>960&&output.data.length>750000))continue;
+    return {width:output.info.width,height:output.info.height,data:output.data.toString('base64')};
+  }
+  throw Error('Image too large');
 }
 // A fixed, small RGB grid suppresses JPEG noise. Regional deltas are observations,
 // never a pass/fail threshold or a claim of pixel-perfect similarity.
@@ -67,7 +75,7 @@ async function compile({files,output,task}) {
   await unlink('package.json');await unlink('package-lock.json');
   for(const [path,text] of files) {
     if(!path||path.split('/').some(p=>!p||p==='.'||p==='..'||p==='node_modules'||p==='.npmrc')) throw Error('Invalid path');
-    if(typeof text!=='string'&&(!assetPath(path)||!/\.(?:jpe?g|png|webp)$/i.test(path)||typeof text?.base64!=='string'))throw Error('Invalid binary asset');
+    if(typeof text!=='string'&&(!assetPath(path)||!/\.(?:jpe?g|png|webp|woff2?|ttf|webm|mp4)$/i.test(path)||typeof text?.base64!=='string'))throw Error('Invalid binary asset');
     await mkdir(dirname(path),{recursive:true});await writeFile(path,typeof text==='string'?text:Buffer.from(text.base64,'base64'),{flag:'wx'});
   }
   const result=spawnSync('npm',['--offline','--ignore-scripts','run','build'],{encoding:'utf8',timeout:100000,maxBuffer:256000,env:{...process.env,CI:'true',RAYON_NUM_THREADS:'2',UV_THREADPOOL_SIZE:'2',NODE_OPTIONS:'--max-old-space-size=1350'}});

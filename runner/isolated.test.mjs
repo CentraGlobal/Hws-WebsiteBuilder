@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {isolatedKit,validateAssets,journey} from './isolated.mjs';
 import {browsePublicPage} from './public-page.mjs';
+import {readFile} from 'node:fs/promises';
+import {chromium} from 'playwright';
 const kit=await isolatedKit();
 const signal=()=>AbortSignal.timeout(130000);
 test('site de recette indépendant : hydratation, ouverture du menu au toucher, styles et découverte des liens',async()=>{
@@ -27,8 +29,32 @@ const pixel={type:'image/png',data:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwC
 test('images : refus des octets invalides ou du type falsifié',async()=>{
   await assert.rejects(kit.image({...pixel,data:Buffer.from('not an image').toString('base64')},'webp',signal()));
   await assert.rejects(kit.image({...pixel,type:'image/jpeg'},'webp',signal()));
+  const script='<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><script>alert(1)</script></svg>';
+  await assert.rejects(kit.image({data:Buffer.from(script).toString('base64'),type:'image/svg+xml'},'webp',signal()));
 });
 const fixture=(build,deps)=>['package.json',JSON.stringify({private:true,scripts:{build,prebuild:'exit 31',postinstall:'exit 32'},dependencies:deps})];
+test('Vite : police WOFF2 et vidéo WebM réelles dans Chromium hors ligne',async()=>{
+  const browser=await chromium.launch({timeout:10000});
+  let video;
+  try{
+    const page=await browser.newPage();
+    video=await page.evaluate(async()=>{
+      const canvas=document.createElement('canvas');canvas.width=320;canvas.height=180;
+      const ctx=canvas.getContext('2d'),recorder=new MediaRecorder(canvas.captureStream(10),{mimeType:'video/webm;codecs=vp8'});
+      const blob=new Promise((resolve,reject)=>{recorder.ondataavailable=e=>resolve(e.data);recorder.onerror=reject;setTimeout(()=>reject(Error('Capture timeout')),5000);});
+      recorder.start();
+      for(const color of ['red','blue','green']){ctx.fillStyle=color;ctx.fillRect(0,0,320,180);await new Promise(r=>setTimeout(r,130));}
+      recorder.stop();return btoa(String.fromCharCode(...new Uint8Array(await (await blob).arrayBuffer())));
+    });
+  }finally{await browser.close();}
+  const font=await readFile(new URL('../node_modules/@fontsource/instrument-serif/files/instrument-serif-latin-400-normal.woff2',import.meta.url),'base64');
+  const files=[fixture('vite build',{vite:kit.installed.vite}),['public/title.woff2',{base64:font}],['public/intro.webm',{base64:video}],
+    ['index.html','<style>@font-face{font-family:Test;src:url(/title.woff2)}h1{font-family:Test}</style><h1>Test</h1><video muted width="320" height="180" src="/intro.webm"></video>']];
+  const {assets}=await kit.build(files,'dist',signal());
+  const {report}=await kit.inspect(assets,{route:'/',width:1440,actions:[]},signal());
+  assert.equal(report.images.videos,1);assert.equal(report.images.failedVideos,0);assert.equal(report.images.failedFonts,0);
+  assert.deepEqual(report.errors,[]);
+});
 test('Vite : une feuille importée absente remonte sa cause, pas la pile interne',async()=>{
   const files=[fixture('vite build',{vite:kit.installed.vite}),['index.html','<link rel="stylesheet" href="/base.css">'],['base.css','@import "./absente.css";']];
   await assert.rejects(kit.build(files,'dist',signal()),error=>{

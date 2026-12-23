@@ -8,7 +8,9 @@ export const proof=z.object({report:z.object({title:z.string().max(220),lang:z.s
   layout:z.object({height:z.number(),viewport:z.number(),smallTargets:z.int().nonnegative(),landmarks:z.array(z.object({
     tag:z.string().max(12),box:z.array(z.number()).length(4),font:z.string().max(90),size:z.string().max(40),
   })).max(24)}).optional(),
-  images:z.object({elements:z.int().nonnegative(),uniqueSources:z.int().nonnegative(),loaded:z.int().nonnegative(),broken:z.int().nonnegative(),pending:z.int().nonnegative()}).optional(),
+  images:z.object({elements:z.int().nonnegative(),uniqueSources:z.int().nonnegative(),loaded:z.int().nonnegative(),broken:z.int().nonnegative(),pending:z.int().nonnegative(),
+    visible:z.int().nonnegative().optional(),backgrounds:z.int().nonnegative().optional(),missingBackgrounds:z.int().nonnegative().optional(),
+    videos:z.int().nonnegative().optional(),failedVideos:z.int().nonnegative().optional(),failedFonts:z.int().nonnegative().optional(),placeholders:z.int().nonnegative().optional()}).optional(),
   canonical:z.string().max(400),h1:z.number().int().nonnegative(),overflow:z.boolean(),width:z.number().int(),path:z.string().max(300),
   text:z.string().max(3800),actions:z.number().int(),controls:z.array(z.array(z.string().max(150))).max(30),errors:z.array(z.string().max(260)).max(6)}),
   capture:z.string().max(1_800_000).startsWith('/9j/').base64()});

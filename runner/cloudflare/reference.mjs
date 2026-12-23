@@ -16,7 +16,9 @@ export const referenceTools=[
   ['capture_reference','Capture the reference viewport. A vision model receives the JPEG; otherwise use the returned observations and compare_render.',{url,width}],
   ['compare_render','Compare the reference viewport with the current checked static project route at the same width. Reports measured differences, not a verdict.',{url,width,route:{type:'string',maxLength:300,pattern:'^/(?!/)'}}],
 ];
-export const importTool=['import_image','Import a JPEG, PNG or WebP supplied in the brief or observed among the reference images. Use only assets with reuse rights. Choose a NEW local image path and reference it locally.',{url:{type:'string',maxLength:400},path:{type:'string',minLength:1,maxLength:220}}];
+const source={type:'string',maxLength:400},path={type:'string',minLength:1,maxLength:220};
+export const importTool=['import_image','Import a client, licensed reference or search result image. JPEG/PNG/WebP/AVIF/static SVG inputs. Choose a NEW local .webp (preferred), .jpg or .png path and use it in the project.',{url:source,path}];
+export const binaryTool=['import_media','Import an authorized MP4, WebM, WOFF, WOFF2 or TTF from the client or reference. Use a NEW path with the matching extension.',{url:source,path}];
 export class ReferenceFailure extends Error {}
 const refuse=message=>{throw new ReferenceFailure(message);};
 
@@ -31,24 +33,36 @@ export function destinations(prompt){
       const raw=match[1].replace(/[),.;!\]}]+$/,'');
       const explicit=/^https:\/\//i.test(raw);
       if(!explicit&&/\.(?:html?|css|jsx?|tsx?|json|md|png|jpe?g|gif|webp|svg|zip|pdf|txt|env|yaml|woff2?|php|vue|astro|mjs)$/i.test(raw.split('/')[0]))continue;
-      const u=publicPage(explicit?raw:'https://'+raw);
+      const u=publicResourceURL(explicit?raw:'https://'+raw,true);
       if(!u)continue;
       const clause=line.slice(0,match.index).split(/[.;!?]\s+/).at(-1);
       if(passive.test(clause)||/^\s*(?:link only|lien uniquement)\b/i.test(line))continue;
-      if(/\.(?:jpe?g|png|webp)$/i.test(u.pathname)||/^\s*import_image:/i.test(line))images.push(u.href);
-      else if(!/\.(?:mp4|mov|svg|pdf|zip|gif|avif|woff2?)$/i.test(u.pathname))pages.push(u.href);
+      if(/\.(?:jpe?g|png|webp|avif|svg|mp4|webm|woff2?|ttf)$/i.test(u.pathname)||/^\s*import_image:/i.test(line))images.push(u.href);
+      else if(!u.search&&!/\.(?:mov|pdf|zip|gif)$/i.test(u.pathname))pages.push(u.href);
     }
   }
-  return {pages:[...new Set(pages)].slice(0,maxWebPages),images:[...new Set(images)].slice(0,6)};
+  return {pages:[...new Set(pages)].slice(0,maxWebPages),images:[...new Set(images)].slice(0,32)};
 }
 
 const kinds={document:['text/html'],script:['text/javascript','application/javascript','application/x-javascript'],
   stylesheet:['text/css'],font:['application/font-woff','font/woff','font/woff2','font/ttf','font/otf'],
   image:['image/png','image/jpeg','image/webp','image/gif','image/avif','image/svg+xml'],
-  import:['image/jpeg','image/png','image/webp'],xhr:['application/json','text/plain'],fetch:['application/json','text/plain']};
+  import:['image/jpeg','image/png','image/webp','image/avif','image/svg+xml'],binary:['video/mp4','video/webm','font/woff2','font/woff','application/font-woff','font/ttf'],xhr:['application/json','text/plain'],fetch:['application/json','text/plain']};
 const site=host=>host.replace(/^www\./,'');
-function address(raw){
-  const u=publicPage(raw);
+// Permit only presentation parameters, not signed downloads, credentials, redirects or tracking.
+function publicResourceURL(raw,asset){
+  if(!asset||!raw.includes('?'))return publicPage(raw);
+  if(raw.length>400||raw.includes('#'))return null;
+  const [base,query,extra]=raw.split('?');
+  const u=publicPage(base);
+  if(!u||extra!==undefined||!query||query.split('&').length>10)return null;
+  for(const pair of query.split('&')){
+    if(!/^(?:(?:w|h|width|height|quality|q|dpr|size|v|ver|version|fm|format|fit|auto|crop|resize|lossless|c|f|s|ixlib)=[a-z0-9_.,:-]{1,36}|\d{1,16})$/i.test(pair))return null;
+  }
+  u.search=query;return u;
+}
+function address(raw,asset=false){
+  const u=publicResourceURL(raw,asset);
   if(!u||/(^|\.)(workers\.dev|cloudflareaccess\.com|localhost|localdomain|home\.arpa|internal|local|onion)$/.test(u.hostname)||u.pathname.startsWith('/__hws_preview/'))refuse('Use a public HTTPS URL without credentials, query, fragment or port.');
   return u;
 }
@@ -62,7 +76,8 @@ async function lookup(host){
 export function resourceReader(signal,{request=fetch,resolve=lookup}={}){
   const hosts=new Map();let remaining=12_000_000,requests=0;
   return async (raw,kind)=>{
-    const start=address(raw);let current=start;
+    const asset=['image','import','binary','font','script','stylesheet'].includes(kind);
+    const start=address(raw,asset);let current=start;
     for(let hop=0;hop<=4;hop++){
       signal.throwIfAborted();
       if(!Object.hasOwn(kinds,kind)||++requests>64||remaining<=0)refuse('Reference request limit reached.');
@@ -78,12 +93,12 @@ export function resourceReader(signal,{request=fetch,resolve=lookup}={}){
       if([301,302,303,307,308].includes(res.status)){
         const location=res.headers.get('location');await res.body?.cancel();
         if(!location)refuse('Invalid redirect.');
-        current=address(new URL(location,current).href);
+        current=address(new URL(location,current).href,asset);
         if(site(current.hostname)!==site(start.hostname))refuse('Redirect to another site. Ask for the final public URL.');
         continue;
       }
       const type=res.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
-      const limit=kind==='document'?1_200_000:4_000_000;
+      const limit=kind==='document'?2_000_000:kind==='import'?8_000_000:4_000_000;
       if(res.status!==200||!res.body||!kinds[kind].includes(type)||Number(res.headers.get('content-length'))>limit){
         await res.body?.cancel();refuse(`Public resource unavailable or invalid (HTTP ${res.status}).`);
       }
@@ -101,7 +116,14 @@ export function resourceReader(signal,{request=fetch,resolve=lookup}={}){
 
 export async function staticPage(resource){
   let title='',text='',description='',skip=0;
+  const images=[];
   const html=new HTMLRewriter()
+    .on('img,video,source',{element(e){
+      for(const attr of ['data-src','src','poster']){
+        const raw=e.getAttribute(attr);if(!raw||images.length>=64)continue;
+        try{const src=address(new URL(raw,resource.url).href,true).href;images.push({src,kind:attr==='poster'?'poster':e.tagName});}catch{}
+      }
+    }})
     .on('title',{text(t){title=(title+t.text).slice(0,200);}})
     .on('meta[name="description"]',{element(e){description=e.getAttribute('content')?.slice(0,400)??'';}})
     .on('script,style,template,noscript',{element(e){skip++;e.onEndTag(()=>skip--);}})
@@ -109,7 +131,7 @@ export async function staticPage(resource){
   await html.transform(new Response(resource.body,{headers:{'Content-Type':'text/html;charset=utf-8'}})).arrayBuffer();
   text=text.replace(/\s+/g,' ').trim().slice(0,12000);
   if(!text||blocked(title))refuse('No usable text. Try browse_web or ask for a public reference.');
-  return {url:resource.url,title,description,text,staticHTML:true};
+  return {url:resource.url,title,description,text,images,staticHTML:true};
 }
 const blocked=title=>/^(404\b|access denied|just a moment|page not found|forbidden|sign in.*cloudflare)/i.test(title.trim());
 
@@ -130,8 +152,47 @@ function observations(){
   return {title:document.title.slice(0,180),lang:document.documentElement.lang.slice(0,20),text:(document.body?.innerText??'').trim().slice(0,6000),
     height:document.documentElement.scrollHeight,headings:visible('h1,h2,h3',25).map(label),styles,
     links:visible('a',24).map(a=>({url:clean(a.href),label:label(a)})).filter(l=>l.url),
-    controls:visible('button,summary,[role=button]',20).map(el=>({label:label(el),id:el.id.slice(0,70)})),
-    images:visible('img',16).map(el=>({src:clean(el.currentSrc||el.src),alt:label(el),width:el.naturalWidth,height:el.naturalHeight})).filter(i=>i.src)};
+    controls:visible('button,summary,[role=button]',20).map(el=>({label:label(el),id:el.id.slice(0,70)}))};
+}
+
+// This function runs in the reference page. Its output is revalidated in the Worker.
+function mediaOnPage(){
+  const found=new Map();
+  const {add,scan}={
+    add(raw,kind,el){
+      if(!raw||found.size>=180||raw.length>400)return;
+      try{
+        const src=new URL(raw,document.baseURI).href;
+        if(!src.startsWith('https:')||found.has(src))return;
+        const box=el.getBoundingClientRect();
+        found.set(src,{src,kind,alt:(el.getAttribute('alt')||el.getAttribute('aria-label')||'').slice(0,80),width:el.naturalWidth||Math.round(box.width),height:el.naturalHeight||Math.round(box.height)});
+      }catch{}
+    },
+    scan(value,kind,el){for(const m of value.matchAll(/url\(\s*['"]?([^)'"\s]+)['"]?\s*\)/gi))add(m[1],kind,el);},
+  };
+  for(const el of [...document.querySelectorAll('img,picture source,video,video source,[data-src],[data-background],[data-bg],[data-srcset],svg image,link[as=font]')].slice(0,300)){
+    const kind=el.closest('video')?'video':el.tagName==='LINK'?'font':'image';
+    add(el.currentSrc,kind,el);
+    for(const key of ['src','data-src','data-lazy-src','data-original','data-bg','data-background','href','xlink:href','poster'])add(el.getAttribute(key),key==='poster'?'poster':kind,el);
+    for(const key of ['srcset','data-srcset'])for(const item of (el.getAttribute(key)??'').split(',').slice(0,8))add(item.trim().split(/\s+/)[0],kind,el);
+  }
+  for(const el of [...document.querySelectorAll('body,body *')].slice(0,1600)){
+    for(const pseudo of [null,'::before','::after'])scan(getComputedStyle(el,pseudo).backgroundImage,'background',el);
+  }
+  return [...found.values()];
+}
+
+async function settle(page){
+  await page.waitForTimeout(500);
+  // Do not hide overlays. Wait for the site's own opening transition to finish.
+  return page.waitForFunction(()=>{
+    const center=document.elementFromPoint(innerWidth/2,innerHeight/2);
+    for(let el=center;el&&el!==document.body;el=el.parentElement){
+      const style=getComputedStyle(el),box=el.getBoundingClientRect();
+      if(style.position==='fixed'&&box.height>=innerHeight*.8&&box.width>=innerWidth*.8&&Number(style.opacity)>.05)return false;
+    }
+    return document.fonts.status==='loaded'&&!document.getAnimations().some(a=>a.playState==='running'&&a.effect?.getComputedTiming().endTime<Infinity);
+  },undefined,{timeout:5500,polling:200}).then(()=>true,()=>false);
 }
 
 // All network requests are intercepted. The browser sees only a bounded public document
@@ -151,11 +212,22 @@ export async function renderReference(launch,read,main,{width,actions=[]},signal
     page.on('popup',p=>void p.close().catch(()=>{}));
     const origin=new URL(main.url).origin;
     let partial=false,loaded=false;
+    const media=new Map();
+    function remember(entry){
+      try{
+        const src=address(entry.src,true).href;
+        if(media.size>=180&&!media.has(src))return;
+        const {kind,alt,width,height}=entry;
+        if(typeof kind!=='string'||kind.length>24)return;
+        media.set(src,{src,kind,alt:typeof alt==='string'?alt.slice(0,80):'',width:Number(width)||0,height:Number(height)||0});
+      }catch{/* Discard private, signed or non-HTTPS resources. */}
+    }
     if(context.routeWebSocket)await context.routeWebSocket('**/*',ws=>ws.close());
     await context.route('**/*',async route=>{
       try{
-        const request=route.request(),kind=request.resourceType(),u=address(request.url());
+        const request=route.request(),kind=request.resourceType(),u=address(request.url(),['media','image','font','script','stylesheet'].includes(kind));
         if(request.method()!=='GET'||request.frame()!==page.mainFrame())throw Error();
+        if(['image','font','media'].includes(kind))remember({src:u.href,kind});
         let data;
         if(kind==='document'&&!loaded&&u.href===main.url){loaded=true;data=main;}
         else {
@@ -170,7 +242,23 @@ export async function renderReference(launch,read,main,{width,actions=[]},signal
     });
     await page.goto(main.url,{waitUntil:'domcontentloaded',timeout:14000});
     await page.waitForLoadState('load',{timeout:4000}).catch(()=>{partial=true;});
-    await page.waitForTimeout(450);
+    const settled=await settle(page);
+    if(!settled)partial=true;
+    for(const entry of await page.evaluate(mediaOnPage))remember(entry);
+    if(!actions.length){
+      for(let step=1;step<=10;step++){
+        const bottom=await page.evaluate(n=>{
+          const end=document.documentElement.scrollHeight-innerHeight;
+          scrollTo({top:Math.min(end,Math.round(innerHeight*.85*n)),behavior:'instant'});
+          return scrollY>=end-2;
+        },step);
+        if(bottom&&step===1&&await page.evaluate(()=>scrollY===0))break;
+        await page.waitForTimeout(160);
+        if(bottom||step%3===0)for(const entry of await page.evaluate(mediaOnPage))remember(entry);
+        if(bottom)break;
+      }
+      await page.evaluate(()=>scrollTo({top:0,behavior:'instant'}));await page.waitForTimeout(300);
+    }
     for(const {action,selector} of actions){
       signal.throwIfAborted();
       const el=page.locator('css='+selector).first();
@@ -183,15 +271,24 @@ export async function renderReference(launch,read,main,{width,actions=[]},signal
     }
     if(!loaded||new URL(page.url()).origin!==origin)refuse('Reference navigation blocked.');
     const report=await page.evaluate(observations);
-    if(!report.text||blocked(report.title)||JSON.stringify(report).length>60000)refuse('Page blocked, empty or invalid. No design verified.');
+    for(const entry of await page.evaluate(mediaOnPage))remember(entry);
+    if((!report.text&&!media.size)||blocked(report.title)||JSON.stringify(report).length>60000)refuse('Page blocked, empty or invalid. No design verified.');
     const jpeg=Buffer.from(await page.screenshot({type:'jpeg',quality:60,timeout:4500})).toString('base64');
     const capture=captureSchema.parse({source:'reference',width,revision:null,jpeg});
-    return {report:{...report,url:main.url,width,partial,actions:actions.length},capture};
+    const inventory=[...media.values()];
+    const summary={...report,url:main.url,width,partial,settled,actions:actions.length,mediaCount:inventory.length,
+      images:inventory.filter(m=>!['font','media','video'].includes(m.kind)).slice(0,48),
+      resources:inventory.filter(m=>['font','media','video'].includes(m.kind)).slice(0,16)};
+    // Leave a complete JSON result for the chat transport. All remaining rows are paged via list_media.
+    while(JSON.stringify(summary).length>62000&&(summary.images.length||summary.resources.length)){
+      if(summary.images.length)summary.images.pop();else summary.resources.pop();
+    }
+    return {report:summary,inventory,capture};
   }finally{signal.removeEventListener('abort',stop);await browser.close().catch(()=>{});}
 }
 
 export function authorize(prompt,raw,image=false,observed=[]){
-  const target=address(raw).href;
+  const target=address(raw,image).href;
   const allowed=destinations(prompt);
   if(!(image?allowed.images.includes(target)||observed.includes(target):allowed.pages.includes(target)))refuse(image?'Use an image supplied by the client or observed on a consulted page.':'Use an exact HTTPS page from the current client request.');
   return target;

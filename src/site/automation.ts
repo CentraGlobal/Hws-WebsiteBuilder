@@ -41,7 +41,8 @@ export const sourceChange=z.discriminatedUnion('action',[
 ]);
 export type SourceChange=z.infer<typeof sourceChange>;
 export const automationFile = z.object({ revision:z.int().nonnegative().optional(),path: projectPath, text: z.string().max(90_000), truncated: z.boolean(),
-  image:z.object({type:z.enum(['image/png','image/jpeg','image/webp']),bytes:z.int().positive().max(4000000),width:z.int().positive(),height:z.int().positive()}).optional() });
+  media:z.object({type:z.enum(['video/mp4','video/webm','font/woff','font/woff2','font/ttf']),bytes:z.int().positive().max(4000000)}).optional(),
+  image:z.object({type:z.enum(['image/png','image/jpeg','image/webp']),bytes:z.int().positive().max(4000000),width:z.int().positive(),height:z.int().positive(),credit:z.object({source:z.string().max(400),author:z.string().max(120),license:z.enum(['cc0','pdm'])}).optional()}).optional() });
 export type AutomationTree = z.infer<typeof automationTree>;
 export type AutomationFile = z.infer<typeof automationFile>;
 
