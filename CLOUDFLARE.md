@@ -2,7 +2,9 @@
 
 ## Phase 3 — préproduction Cloudflare sans VPS
 
-**État au 23 décembre 2026 : initialisation privée, D1, R2, moteur et image du conteneur vérifiés chez Cloudflare.** Le moteur est privé et les inférences sont désactivées. L’identité, le Studio complet et le rendu protégé restent à déployer avant les tests d’exécution distants. Voir `QA.md`. `npm run build:temporary` prépare quatre configurations dans `.cloudflare/`, sans les déployer. `HWS_WORKERS_SUBDOMAIN` est le libellé existant du compte Centra Global (défaut `imad-0cc`), `HWS_CONVERSATIONS_DB_ID` l’UUID de la D1 dédiée. Ne pas renommer le sous-domaine, modifier le DNS, activer Stripe, publier des sites clients ou importer des brouillons dans cette recette.
+**État au 23 décembre 2026 : les quatre Workers sont déployés.** Une session réelle a chargé le tableau de bord et consulté le moteur privé. Les inférences sont désactivées ; sans modèle actif, le parcours de création ne peut pas démarrer. Les tests d’écriture et d’exécution à distance restent à effectuer. Voir `QA.md`.
+
+`npm run build:temporary` prépare quatre configurations dans `.cloudflare/`, sans les déployer. `HWS_WORKERS_SUBDOMAIN` est le libellé existant du compte Centra Global (défaut `imad-0cc`), `HWS_CONVERSATIONS_DB_ID` l’UUID de la D1 dédiée. Ne pas renommer le sous-domaine, modifier le DNS, activer Stripe, publier des sites clients ou importer des brouillons dans cette recette.
 
 | Configuration | Destination prévue | Fonction |
 |---|---|---|
@@ -31,7 +33,11 @@ Dans Zero Trust, créer deux applications Access distinctes, une par hôte exact
 
 1. Confirmer les droits Workers Builds sur Centra Global, l’autorisation de déployer, le budget et les [tarifs Containers](https://developers.cloudflare.com/containers/platform/pricing/). Ne pas changer d’abonnement. Vérifier la disponibilité des noms dédiés sans remplacer d’infrastructure existante. Autoriser seulement le dépôt privé du SaaS en complément des accès Git existants.
 2. Vérifier la D1 et le R2 privés dédiés, le service `HWS_AUTH` et les deux politiques Access. Valider les entrées nommées des deux côtés avant d’ouvrir les origines protégées.
-3. Réserver `AI_GATEWAY_ID` et `AI_GATEWAY_TOKEN` au Worker privé, par secrets Cloudflare. `gateway-local` est le nom du mode de l’adaptateur et non une connexion au Mac. Pour l’Architecte, `HWS_PROFILE_VERSION` doit correspondre à l’empreinte du corpus dans R2 privé, sous `profiles/<empreinte>.json`, jamais dans Git. Sans autorisation d’inférence, ne pas activer de modèle facturable.
+3. Le moteur de préproduction utilise le [binding Workers AI](https://developers.cloudflare.com/ai-gateway/usage/worker-binding-methods/) `AI` et le secret de destination `AI_GATEWAY_ID` réservé au Worker privé. Aucune clé `AI_GATEWAY_TOKEN` à créer. La passerelle `hws-site-builder-staging` doit rester authentifiée, collecte des contenus désactivée. Pour l’Architecte, `HWS_PROFILE_VERSION` doit correspondre à l’empreinte du corpus dans R2 privé, sous `profiles/<empreinte>.json`, jamais dans Git.
+
+`workers-ai-catalog` autorise uniquement `AI.models()` sur les modèles hébergés. La liste affichée est l’intersection des déclarations d’appels de fonctions du compte et des schémas Chat Completions pris en charge par `runner/cloudflare/ai.ts`. Sa lecture ne valide ni le financement ni une génération. Sans catalogue ou passerelle conforme, le démarrage reste bloqué. L’adaptateur REST des essais locaux est distinct.
+
+Après accord budgétaire seulement, `HWS_STAGING_ENABLE_AI=1` configure le moteur en `workers-ai`. Chaque étape vérifie le modèle puis appelle `AI.run()` avec la passerelle dédiée, sans cache, collecte de contenu ou relance automatique. Une limite de requêtes ne garantit pas un plafond de dépenses. Pour suspendre les inférences, remettre le paramètre à `0` et redéployer le moteur.
 
 ### Premier démarrage depuis le navigateur
 

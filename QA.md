@@ -1,5 +1,12 @@
 # Vérifications — HWS Studio
 
+## Phase 3 — première session réelle, 23 décembre 2026
+
+- [Révision 4b5107d](https://github.com/CentraGlobal/Hws-WebsiteBuilder/commit/4b5107d53d2e17412b51c680e95cc916a202d048) : quatre Workers Builds réussis ; [Verify builder](https://github.com/CentraGlobal/Hws-WebsiteBuilder/actions/runs/51322065091) réussi après relance. Versions actives au contrôle : Studio `22dedeb3`, identité `63b55a90`, rendu `882b0eeb`, moteur `11621363`.
+- Deux applications Access à audiences distinctes, politique limitée aux deux adresses approuvées. Les cinq contrôles anonymes `node scripts/check-staging-access.mjs` renvoient 302 vers la connexion Access attendue. L’identité et le moteur n’ont pas de route publique.
+- Session utilisateur réelle dans le navigateur intégré : tableau de bord chargé après rechargement ; GET `/api/account`, `/api/projects`, `/api/commerce`, `/api/automation` à 200. Une seule session testée. Aucun projet actif, limite affichée : un site.
+- Le moteur renvoie `agents: [build, plan]`, `models: []` et `canCreate: false`. Le bouton de démarrage reste désactivé après vérification de la connexion. Aucune création, inférence ou compilation lancée. Persistance des projets, réplication des messages, stockage R2, exécution des conteneurs et rendu en iframe restent à tester avec un projet fictif.
+
 ## Phase 3 — moteur privé, 23 décembre 2026
 
 - Connexion Workers Builds acceptée pour `hws-site-builder-agent-staging`, branche `main` uniquement, builds de prévisualisation désactivés. Le lancement manuel `c806283a` n’avait pas de SHA dans ses métadonnées : arrêt avant compilation. La relance [159e134e](https://dash.cloudflare.com/0cc2146a799721aa121edfcc4aa6cd1e/workers/services/view/hws-site-builder-agent-staging/production/builds/159e134e-580b-4762-8245-d2bc315e2eb4) a vérifié la branche et le SHA complet du dépôt cloné (`git rev-parse HEAD`, commit `339d4d5`), puis réussi à 11:01:59 UTC.

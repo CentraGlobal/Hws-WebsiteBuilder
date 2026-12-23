@@ -139,7 +139,7 @@ export default function AgentStudio({ projectId, name, historical = false, previ
   const agent=agentChoice??snapshot?.agent??'build';
   const agentReady=capabilities?.agents?.includes(agent)??agent==='build';
   const catalog: Catalog | undefined = capabilities ? { state: 'ready', models: capabilities.models.map(item => ({ ...item, modelRef: item.id, available: true, description: capabilities.runtime })) } : undefined;
-  const canSend = agentReady && (connected || starting) && !active && !busy && !locked && !catalogError && !!prompt.trim() && !!catalog?.models.some(m => m.id === chosen);
+  const canSend = agentReady && !capabilities?.catalogOnly && (connected || starting) && !active && !busy && !locked && !catalogError && !!prompt.trim() && !!catalog?.models.some(m => m.id === chosen);
   function editPrompt(value: string) {
     setPrompt(value);
     try {sessionStorage.setItem(draftKey,value);} catch { /* keep in memory */ }
@@ -230,6 +230,7 @@ export default function AgentStudio({ projectId, name, historical = false, previ
       : <span className="small muted">Hors connexion</span>}
       <button type="submit" aria-label="Envoyer" title="Envoyer (⌘ ou Ctrl + Entrée)" className="send-prompt" disabled={!canSend}><ArrowUp size={20}/></button></div>
     {catalogError && <p className="small muted">Catalogue du projet : {catalogError}</p>}
+    {capabilities?.catalogOnly&&<p className="small muted">Workers AI : génération désactivée en préproduction.</p>}
   </form>;
   const navigation = <nav aria-label={compact ? 'Vues du terminal' : 'Vues du workspace'} className="agent-workbench-nav">{tabs.map(([key,label,Icon]) => <button key={key} type="button" aria-pressed={tab===key} onClick={() => setTab(key)}><Icon size={17}/>{label}</button>)}</nav>;
   const content = <div className="builder-layout" data-tab={tab}>

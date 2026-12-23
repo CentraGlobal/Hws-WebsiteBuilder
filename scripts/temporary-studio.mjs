@@ -45,8 +45,8 @@ const config={
   migrations:[{tag:'v1',new_sqlite_classes:['Workspace','ProjectDirectory']}],
 };
 const agent={...base,name:'hws-site-builder-agent-staging',main:'../runner/cloudflare/agent.mjs',
-  vars:{PREVIEW_ORIGIN:config.vars.HWS_AGENT_PREVIEW_ORIGINS,KIT_PACKAGES:packages,AI_MODE:inference?'gateway-local':'off',
-    ...(inference?{AI_GATEWAY_ACCOUNT:account,AI_GATEWAY_DISCOVERY:'cloudflare'}:{}),
+  ai:{binding:'AI'},
+  vars:{PREVIEW_ORIGIN:config.vars.HWS_AGENT_PREVIEW_ORIGINS,KIT_PACKAGES:packages,AI_MODE:inference?'workers-ai':'workers-ai-catalog',
     ...(settings.HWS_PROFILE_VERSION?{HWS_PROFILE_VERSION:z.string().regex(/^[a-f0-9]{64}$/).parse(settings.HWS_PROFILE_VERSION)}:{})},
   services:[{binding:'STUDIO_ACCESS',service:name,entrypoint:'AgentAccess'}],
   r2_buckets:[{binding:'PRIVATE_FILES',bucket_name:'hws-site-builder-private-staging'}],

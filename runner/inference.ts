@@ -9,8 +9,9 @@ import { readWebContext, webEnabled, type WebEnv } from '../src/edge/web-referen
 import { webChoice } from '../src/site/web-reference';
 import { stepResponse } from './chat-transport';
 import { captureSchema,visualMessage } from './visual-context';
+import {nativeCatalog,nativeStep,type NativeEnv} from './cloudflare/ai';
 
-type Env = GatewayEnv & WebEnv & { LOCAL_INFERENCE_KEY?: string };
+type Env = GatewayEnv & WebEnv & NativeEnv & { LOCAL_INFERENCE_KEY?: string };
 const requestBody = z.strictObject({
   model: automationModelId,
   stream:z.boolean().default(true),
@@ -54,15 +55,19 @@ export async function inferenceResponse(request:Request,env:Env) {
           throw error;
         }
       }
-      const menu = await models(env);
-      if (url.pathname === '/models' && request.method === 'GET') return json(menu.map(({alias: _,...model}) => model));
+      const native=env.AI_MODE==='workers-ai'||env.AI_MODE==='workers-ai-catalog';
+      if (url.pathname === '/models' && request.method === 'GET') {
+        if(native)return json(await nativeCatalog(env));
+        return json((await models(env)).map(({alias: _,...model}) => model));
+      }
       if (url.pathname !== '/step' || request.method !== 'POST') return json({},404);
       stage='invalid_request';
       const input = requestBody.parse(await readJson(request, 8_000_000));
       if(new TextEncoder().encode(JSON.stringify({messages:input.messages,tools:input.tools})).length>700_000)return json({reason:'context_limit'},413);
-      const selected = menu.find(row => row.id === input.model);
-      if (!selected) return json({reason:'model_unavailable'},422);
       stage='catalog';
+      if(native)return await nativeStep(env,input,request.signal);
+      const selected = (await models(env)).find(row => row.id === input.model);
+      if (!selected) return json({reason:'model_unavailable'},422);
       const model = await callable(env,selected.alias,true);
       const messages:unknown[]=[...input.messages];
       if(input.captures?.length) {

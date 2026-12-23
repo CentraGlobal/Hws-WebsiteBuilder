@@ -36,6 +36,7 @@ export default function Dashboard({profile}:{profile?:Profile}) {
   const [automation, setAutomation] = useState<AutomationAvailability>();
   const [agent,setAgent]=useState<AgentId>('build');
   const availableAgents=automation?.mode==='automation'?automation.capabilities?.agents:undefined;
+  const catalogOnly=automation?.mode==='automation'&&automation.capabilities?.catalogOnly===true;
   const [model, setModel] = useState('');
   const [prompt, setPrompt] = useState('');
   const [webDraft, setWebDraft] = useState<WebDraft>(emptyWeb);
@@ -77,8 +78,8 @@ export default function Dashboard({profile}:{profile?:Profile}) {
     void projectsApi.automation().then(async data => {
       setAutomation(data);
       if (data.mode === 'legacy-fixture') { setCatalog(await projectsApi.models()); return; }
-      const ready = !!data.capabilities?.canCreate && !!data.capabilities.models.length;
-      setCatalog({ state: ready ? 'ready' : 'inactive', models: (data.capabilities?.models ?? []).map(item => ({ id: item.id, label: item.label, provider: item.provider, modelRef: item.id, description: 'Déclaré par le service d’agents.', available: ready })) });
+      const ready = !!(data.capabilities?.canCreate||data.capabilities?.catalogOnly) && !!data.capabilities.models.length;
+      setCatalog({ state: ready ? 'ready' : 'inactive', models: (data.capabilities?.models ?? []).map(item => ({ ...item, modelRef: item.id, description: 'Déclaré par le service d’agents.', available: ready })) });
     }).catch(error => setModelError(error instanceof Error ? error.message : 'Catalogue indisponible.'));
   }
   const openCreate = () => { setActionError(''); setPrompt(''); setWebDraft(emptyWeb); requestKey.current = undefined; setDialog('create'); loadModels(); };
@@ -92,6 +93,7 @@ export default function Dashboard({profile}:{profile?:Profile}) {
   }
   function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if(catalogOnly)return;
     const data = new FormData(event.currentTarget);
     const name = String(data.get('name') ?? '').trim();
     if (!name) { setActionError('Entrez un nom pour votre site.'); return; }
@@ -179,11 +181,12 @@ export default function Dashboard({profile}:{profile?:Profile}) {
         <label className="form-label">Prompt complet<textarea value={prompt} rows={7} minLength={minimum} maxLength={maximum} required disabled={busy} onChange={event => { setPrompt(event.target.value); if (webDraft.mode === 'link') setWebDraft(emptyWeb); }} placeholder="Décrivez le public, les pages, le style et le résultat que vous souhaitez."/></label>
         {legacy && <WebSourceFields prompt={prompt} value={webDraft} available={webReady} disabled={busy} change={next => { setWebDraft(next); setActionError(''); }}/>}
         <p className="generation-prompt-hint"><span>{legacy ? 'Le build commencera dans le Studio.' : 'La consigne est transmise telle quelle au modèle choisi.'}</span><span>{prompt.length.toLocaleString('fr-FR')} / {maximum.toLocaleString('fr-FR')}</span></p>
-        {automation?.mode==='automation'&&automation.capabilities?.generationMode==='provider'&&<p className="small muted">{automation.capabilities.models.find(m=>m.id===model)?.localTest
+        {catalogOnly&&hasBuildModel&&<p role="status" className="generation-model-note">Workers AI · {catalog?.models.length} modèles détectés. Vous pouvez choisir un modèle et préparer la consigne. La génération est désactivée en préproduction.</p>}
+        {!catalogOnly&&automation?.mode==='automation'&&automation.capabilities?.generationMode==='provider'&&<p className="small muted">{automation.capabilities.models.find(m=>m.id===model)?.localTest
           ? 'Essai local gratuit · Texte et code, sans analyse des images.'
           : <>{automation.capabilities.models.find(m=>m.id===model)?.vision?'Les captures du site et des références peuvent être transmises au modèle sélectionné. ':''}Aucun plafond HWS. Les appels peuvent être facturés selon les conditions et limites de l’API du modèle.</>}</p>}
         {actionError && <p className="inline-error" role="alert">{actionError}</p>}
-        <button className="button primary" type="submit" disabled={busy || !model || !!webIssue || prompt.trim().length < minimum}>{busy ? 'Ouverture…' : legacy ? 'Démarrer la génération' : 'Démarrer l’agent'}<ArrowRight size={16}/></button>
+        <button className="button primary" type="submit" disabled={catalogOnly || busy || !model || !!webIssue || prompt.trim().length < minimum}>{busy ? 'Ouverture…' : legacy ? 'Démarrer la génération' : 'Démarrer l’agent'}<ArrowRight size={16}/></button>
       </form>
     </Dialog>}
     {dialog === 'help' && <Dialog title="Utiliser HWS Studio" close={close}><ol className="help-list"><li>Choisissez un modèle déclaré par le service d’agents et décrivez votre site.</li><li>Suivez son activité et naviguez dans les fichiers et l’aperçu du projet lorsqu’il est disponible.</li><li>La mise en ligne est distincte de l’aperçu.</li></ol></Dialog>}

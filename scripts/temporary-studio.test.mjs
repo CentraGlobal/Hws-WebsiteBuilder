@@ -20,7 +20,7 @@ test('Initialisation privée sans dépendance circulaire ni ressource de donnée
   assert.deepEqual(preview.services,[{binding:'RENDER',service:agent.name}]);
 });
 
-test('La préproduction reste fermée par défaut, sans IA, diffusion, ni configuration locale',()=>{
+test('La préproduction reste fermée par défaut, catalogue seul sur le moteur privé',()=>{
   const configs=temporaryConfigs(settings);
   for(const config of Object.values(configs)){
     assert.ok(config.name.startsWith('hws-site-builder-'));
@@ -30,7 +30,10 @@ test('La préproduction reste fermée par défaut, sans IA, diffusion, ni config
   }
   assert.equal(configs.studio.vars.HWS_STUDIO_ONLY,'1');
   assert.equal(configs.studio.vars.HWS_RUNTIME,'authenticated');
-  assert.equal(configs.agent.vars.AI_MODE,'off');
+  assert.deepEqual(configs.agent.ai,{binding:'AI'});
+  for(const worker of [configs.studio,configs.preview,configs.auth])assert.ok(!worker.ai);
+  assert.equal(configs.agent.vars.AI_MODE,'workers-ai-catalog');
+  assert.ok(!configs.agent.vars.AI_GATEWAY_TOKEN&&!configs.agent.vars.AI_GATEWAY_ACCOUNT);
   assert.equal(configs.agent.containers[0].scheduling_policy,'durable_object');
   assert.equal(configs.agent.containers[0].images.kit.build_context,'../runner/sandbox');
   assert.throws(()=>temporaryConfigs({}));
@@ -49,13 +52,13 @@ test('Exposition et IA indépendantes ; la simulation ignore les options distant
   assert.equal(preview.vars.HWS_ACCESS_AUD,access.HWS_STAGING_PREVIEW_AUD);
   assert.ok(!auth.workers_dev&&!auth.preview_urls&&!auth.services&&!auth.routes);
   assert.ok(studio.workers_dev&&preview.workers_dev&&!agent.workers_dev);
-  assert.equal(agent.vars.AI_MODE,'off');
+  assert.equal(agent.vars.AI_MODE,'workers-ai-catalog');
   const ai=temporaryConfigs({...settings,HWS_STAGING_ENABLE_AI:'1'});
-  assert.equal(ai.agent.vars.AI_MODE,'gateway-local');
+  assert.equal(ai.agent.vars.AI_MODE,'workers-ai');
   assert.ok(!ai.agent.workers_dev&&!ai.preview.workers_dev&&!ai.studio.workers_dev);
   const dry=temporaryConfigs({...access,HWS_STAGING_ENABLE_AI:'1'},{dry:true});
   for(const config of Object.values(dry))assert.ok(!config.workers_dev&&!config.account_id);
-  assert.equal(dry.agent.vars.AI_MODE,'off');
+  assert.equal(dry.agent.vars.AI_MODE,'workers-ai-catalog');
   assert.notEqual(dry.studio.d1_databases[0].database_id,settings.HWS_CONVERSATIONS_DB_ID);
   assert.throws(()=>temporaryConfigs({HWS_CONVERSATIONS_DB_ID:dry.studio.d1_databases[0].database_id}));
 });

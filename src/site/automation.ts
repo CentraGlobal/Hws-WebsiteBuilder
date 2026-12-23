@@ -13,7 +13,7 @@ export type AutomationPrompt = z.infer<typeof automationPrompt>;
 export const runtimeCapabilities = z.object({
   runtime: text(70), version: text(50).optional(), canCreate: z.boolean(),
   agents:z.array(z.enum(agentIds)).max(3).optional(),
-  canStart: z.boolean().optional(), generationMode:z.literal('provider').optional(),
+  canStart: z.boolean().optional(), catalogOnly:z.boolean().optional(), generationMode:z.literal('provider').optional(),
   installed:z.record(z.string().max(90),text(64)).optional(),
   models: z.array(z.object({ id: automationModelId, label: text(140), provider: text(60),vision:z.boolean().optional(),localTest:z.literal(true).optional() })).max(500),
   tools: z.array(z.object({ id: text(130), state: z.enum(['declared', 'connected', 'unavailable']) })).max(100),

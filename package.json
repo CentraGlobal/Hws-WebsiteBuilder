@@ -14,7 +14,7 @@
     "dev:builder": "npm run build && node --experimental-strip-types runner/trial.mjs",
     "dev:accounts": "npm run build && node --experimental-strip-types runner/trial.mjs --accounts",
     "check:builder": "node --experimental-strip-types runner/trial.mjs --check",
-    "test:remote": "node --experimental-strip-types --test runner/cloudflare.test.mjs",
+    "test:remote": "node --experimental-strip-types --test runner/cloudflare.test.mjs runner/cloudflare/ai.test.mjs",
     "build:temporary": "npm run check && npm run build && node scripts/temporary-studio.mjs",
     "check:temporary": "node --test scripts/temporary-studio.test.mjs runner/cloudflare/access.test.mjs && node scripts/temporary-studio.mjs --check && wrangler deploy --dry-run --config .wrangler/temporary-bootstrap.json && wrangler deploy --dry-run --config .wrangler/temporary-auth.json && wrangler deploy --dry-run --config .wrangler/temporary-studio.json",
     "check:remote": "npm run check:temporary && wrangler deploy --dry-run --config .wrangler/temporary-agent.json && wrangler deploy --dry-run --config .wrangler/temporary-preview.json",
