@@ -22,7 +22,7 @@ export const binaryTool=['import_media','Import an authorized MP4, WebM, WOFF, W
 export class ReferenceFailure extends Error {}
 const refuse=message=>{throw new ReferenceFailure(message);};
 
-// Keep references scoped to the current brief. Avoid treating an email, a local file,
+// Parse one client brief. Avoid treating an email, a local file,
 // a link to insert or a URL embedded inside a signed link as a navigation request.
 const passive=/(?:\blink only\b|\bonly (?:insert|link|add)\b|\b(?:do not|don['’]t|never) (?:open|visit|browse|fetch|access|inspect)\b|\blien (?:uniquement|seulement)\b|\b(?:ne (?:pas )?|sans )(?:ouvr|consult|visit|navigu|analys)|\b(?:ajoute[rz]?|ins(?:ère|érer)|mets|add|insert|include) (?:un |le |a |the )?(?:lien|link)\b)/i;
 const candidate=/(?:^|[\s(<"'«])((?:https:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,63}(?:\/[^\s<>"'`»]*)?)(?=$|[\s<>"'`»]|[),.;:!?\]}]+(?:\s|$))/gi;
@@ -36,12 +36,29 @@ export function destinations(prompt){
       const u=publicResourceURL(explicit?raw:'https://'+raw,true);
       if(!u)continue;
       const clause=line.slice(0,match.index).split(/[.;!?]\s+/).at(-1);
-      if(passive.test(clause)||/^\s*(?:link only|lien uniquement)\b/i.test(line))continue;
+      if(passive.test(clause)||withdrawn.test(clause)||/^\s*(?:link only|lien uniquement)\b/i.test(line))continue;
       if(/\.(?:jpe?g|png|webp|avif|svg|mp4|webm|woff2?|ttf)$/i.test(u.pathname)||/^\s*import_image:/i.test(line))images.push(u.href);
       else if(!u.search&&!/\.(?:mov|pdf|zip|gif)$/i.test(u.pathname))pages.push(u.href);
     }
   }
   return {pages:[...new Set(pages)].slice(0,maxWebPages),images:[...new Set(images)].slice(0,32)};
+}
+
+const withdrawn=/\b(?:oublie|ignore|abandonne|retire|forget|discard|stop using|ne .{0,30}plus)\b.{0,50}(?:référence|reference|site|lien|url|https?:\/\/|[a-z0-9-]+\.[a-z]{2,})/i;
+// Reuse only the last client-approved reference, never an assistant suggestion,
+// page content or a URL inferred from a file. A follow-up does not auto-fetch it.
+export function projectPages(briefs,s,count,prompt){
+  const current=destinations(prompt).pages;
+  const stop=text=>passive.test(text)||withdrawn.test(text);
+  if(current.length||stop(prompt))return current;
+  for(let i=count-1;i>0&&i>=count-12;i--){
+    const row=briefs.read(s,i);
+    if(!row||row.legacy)return [];
+    if(stop(row.prompt))return [];
+    const pages=destinations(row.prompt).pages;
+    if(pages.length)return briefs.memory.parts(s,i).some(p=>p.archived)?[]:pages;
+  }
+  return [];
 }
 
 const kinds={document:['text/html'],script:['text/javascript','application/javascript','application/x-javascript'],
@@ -300,6 +317,6 @@ export async function renderReference(launch,read,main,{width,actions=[]},signal
 export function authorize(prompt,raw,image=false,observed=[]){
   const target=address(raw,image).href;
   const allowed=destinations(prompt);
-  if(!(image?allowed.images.includes(target)||observed.includes(target):allowed.pages.includes(target)))refuse(image?'Use an image supplied by the client or observed on a consulted page.':'Use an exact HTTPS page from the current client request.');
+  if(!(image?allowed.images.includes(target)||observed.includes(target):allowed.pages.includes(target)))refuse(image?'Use an image supplied by the client or observed on a consulted page.':'Retry with an exact approved project URL from the system context, including its original path.');
   return target;
 }

@@ -12,6 +12,7 @@ import {chromium} from 'playwright';
 import {authorize,destinations,resourceReader,renderReference} from './cloudflare/reference.mjs';
 import {mediaIssue,searchImages} from './cloudflare/media.mjs';
 import {previewIndex,saveBinary,servePreview} from './cloudflare/versions.mjs';
+import {projectPages} from './cloudflare/reference.mjs';
 
 const reference='https://hotel.example.org/';
 const prompt=`Référence fictive ${reference} avec mes photos du jardin.`;
@@ -28,6 +29,17 @@ async function externalView(options){
   }});
   return renderReference(()=>chromium.launch(),read,await read(reference,'document'),options,signal);
 }
+
+test('Référence antérieure : retrait, archivage, remplacement et lien passif',()=>{
+  const briefs={read:()=>({prompt:'Inspire-toi de hotel.example.org'}),memory:{parts:()=>[{archived:false}]}};
+  assert.deepEqual(projectPages(briefs,{},2,'Continue'),[reference]);
+  assert.deepEqual(projectPages(briefs,{},2,'Oublie cette référence'),[]);
+  assert.deepEqual(projectPages(briefs,{},2,'Oublie cette référence : '+reference),[]);
+  assert.deepEqual(projectPages(briefs,{},2,'Ne pas ouvrir '+reference),[]);
+  assert.deepEqual(projectPages(briefs,{},2,'Utilise villa.example.com'),['https://villa.example.com/']);
+  briefs.memory.parts=()=>[{archived:true}];
+  assert.deepEqual(projectPages(briefs,{},2,'Continue'),[]);
+});
 
 test('Références : domaines variables, médias du brief ou observés, adresses publiques uniquement',async()=>{
   assert.deepEqual(destinations('Crée un site comme hotel.example.org et https://riad.example.net/fr/.' ).pages,[reference,'https://riad.example.net/fr/']);
@@ -279,6 +291,10 @@ test('Cloudflare local : Durable Object, alarme, D1, R2, compilation, restaurati
     const created=await settle(fresh);
     assert.equal(created.calls,1);assert.equal(created.steps[1].tool,'browse_web');
     assert.match(created.steps[1].title,/riad.example.net/);assert.equal(created.steps.at(-1).text,'Référence consultée.');
+    assert.equal((await send('/prompts','POST',{model:'fixture/routing',requestId:randomUUID(),prompt:'Revois la référence sur mobile',expectedTurn:1},fresh)).status,202);
+    const next=await settle(fresh);
+    assert.equal(next.steps.at(-2).tool,'capture_reference');
+    assert.equal(next.steps.at(-1).text,'Référence consultée.');
   });
   await t.test('Projet existant : référence sans commande, lien passif et repli HTML automatique',async()=>{
     async function ask(prompt,expectedTurn){

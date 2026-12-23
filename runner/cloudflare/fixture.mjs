@@ -66,6 +66,11 @@ export class TestProject extends CloudProject {
     }
     if(selected==='fixture/routing'){
       const prompt=messages.findLast(m=>m.role==='user').content;
+      if(prompt==='Revois la référence sur mobile'&&messages.at(-1).role==='user'){
+        const url='https://riad.example.net/fr/';
+        if(!messages[0].content.includes(url))throw Error('Missing project URL');
+        return {tool_calls:[call('capture_reference',{url,width:390})]};
+      }
       if(prompt.startsWith('Link only')&&messages.at(-1).role==='user')return {content:'Lien uniquement.'};
       if(prompt.includes('villa.example.com')&&!captures&&JSON.parse(messages.at(-1).content).staticHTML)return {content:'HTML uniquement.'};
       if(!captures?.[0]?.jpeg||messages.at(-1).role!=='tool'||JSON.parse(messages.at(-1).content).title!=='Rivage')throw Error('Missing live evidence');

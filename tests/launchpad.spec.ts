@@ -4,7 +4,7 @@ import { confirmPublish, createTestProject, jsonWrite, showStructure } from './h
 test('entrée IA sans gabarits, brief privé et navigation EN d’un projet existant', async ({ page }, info) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Refuser l’optionnel' }).click();
-  await expect(page.getByRole('heading', { name: /Décrivez.*Pilotez/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Votre site,.*en vos mots/ })).toBeVisible();
   await info.attach('Studio · entrée', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
   await page.keyboard.press('Control+k');
   const search = page.getByRole('textbox', { name: 'Rechercher une commande' });
