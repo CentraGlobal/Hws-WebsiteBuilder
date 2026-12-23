@@ -9,28 +9,34 @@ import {unstable_dev} from 'wrangler';
 import {isolatedKit} from './isolated.mjs';
 import preview from './cloudflare/preview.mjs';
 import {chromium} from 'playwright';
-import {authorize,resourceReader,renderReference} from './cloudflare/reference.mjs';
+import {authorize,destinations,resourceReader,renderReference} from './cloudflare/reference.mjs';
 
 const reference='https://hotel.example.org/';
-const prompt=`Référence fictive ${reference}\nimport_image: ${reference}jardin.png`;
+const prompt=`Référence fictive ${reference} avec mes photos du jardin.`;
 const fixtureHtml=`<html lang="fr"><head><title>Rivage</title><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/theme.css"></head>
-  <body><h1>Les jardins</h1><button onclick="this.textContent='Ouvert'">Menu</button><img src="/bad.png?blocked=1"></body></html>`;
+  <body><h1>Les jardins</h1><button onclick="this.textContent='Ouvert'">Menu</button><img src="/jardin.png"><img src="/bad.png?blocked=1"></body></html>`;
 async function externalView(options){
   const signal=AbortSignal.timeout(20000);
   const read=resourceReader(signal,{resolve:async()=>['93.184.216.34'],request:async(url,init)=>{
     assert.equal(init.credentials,'omit');assert.equal(init.redirect,'manual');
     if(url===reference)return new Response(fixtureHtml,{headers:{'Content-Type':'text/html'}});
+    if(url===reference+'jardin.png')return new Response(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64'),{headers:{'Content-Type':'image/png'}});
     assert.equal(url,reference+'theme.css');
     return new Response('body{background:#369} h1{font-size:42px}',{headers:{'Content-Type':'text/css'}});
   }});
   return renderReference(()=>chromium.launch(),read,await read(reference,'document'),options,signal);
 }
 
-test('Références : URL du client, autorisation image distincte et adresses publiques uniquement',async()=>{
+test('Références : domaines variables, médias du brief ou observés, adresses publiques uniquement',async()=>{
+  assert.deepEqual(destinations('Crée un site comme hotel.example.org et https://riad.example.net/fr/.' ).pages,[reference,'https://riad.example.net/fr/']);
+  assert.deepEqual(destinations('Voir App.tsx, base.css, client@hotel.example.org').pages,[]);
+  assert.deepEqual(destinations(`Ajoute un lien vers ${reference}`).pages,[]);
+  assert.deepEqual(destinations(`Ne pas ouvrir ${reference}`).pages,[]);
   assert.equal(authorize(prompt,reference),reference);
-  assert.equal(authorize(prompt,reference+'jardin.png',true),reference+'jardin.png');
+  assert.equal(authorize(prompt,reference+'jardin.png',true,[reference+'jardin.png']),reference+'jardin.png');
   assert.throws(()=>authorize(prompt,reference+'autre'));
-  assert.throws(()=>authorize(reference+'jardin.png',reference+'jardin.png',true));
+  assert.equal(authorize(`Ma photo : ${reference}jardin.png`,reference+'jardin.png',true),reference+'jardin.png');
+  assert.throws(()=>authorize(prompt,reference+'autre.png',true));
   for(const url of ['http://hotel.example.org','https://127.0.0.1/',reference+'?query=1','https://private.workers.dev/'])assert.throws(()=>authorize(url,url));
   const signal=new AbortController().signal;
   let requests=0;
@@ -196,19 +202,25 @@ test('Cloudflare local : Durable Object, alarme, D1, R2, compilation, restaurati
     const photo=await send(new URL(reviewed.preview).pathname+'jardin.webp');
     assert.equal(Buffer.from(await photo.arrayBuffer()).toString('ascii',8,12),'WEBP');
   });
-  await t.test('La référence est traitée avant les fichiers, le lien simple reste passif et une réponse sans décision est refusée',async()=>{
+  await t.test('Visite dès la première consigne, sans demander au modèle de déclencher la lecture',async()=>{
+    const fresh='b'.repeat(64);
+    const data={...input,model:'fixture/routing',prompt:'Crée une page comme riad.example.net/fr/'};
+    assert.equal((await send('','PUT',data,fresh)).status,202);
+    const created=await settle(fresh);
+    assert.equal(created.calls,1);assert.equal(created.steps[1].tool,'browse_web');
+    assert.match(created.steps[1].title,/riad.example.net/);assert.equal(created.steps.at(-1).text,'Référence consultée.');
+  });
+  await t.test('Projet existant : référence sans commande, lien passif et repli HTML automatique',async()=>{
     async function ask(prompt,expectedTurn){
       assert.equal((await send('/prompts','POST',{model:'fixture/routing',agent:'plan',requestId:randomUUID(),prompt,expectedTurn})).status,202);
       return settle();
     }
     const routed=await ask('I want a homepage exactly the same as hotel.example.org .',7);
-    assert.equal(routed.calls,2);assert.equal(routed.steps.at(-2).tool,'browse_web');assert.equal(routed.steps.at(-1).text,'Référence consultée.');
+    assert.equal(routed.calls,1);assert.equal(routed.steps.at(-2).tool,'browse_web');assert.equal(routed.steps.at(-1).text,'Référence consultée.');
     const passive=await ask(`Link only: ${reference}`,8);
-    assert.equal(passive.steps.at(-2).tool,'link_only');assert.equal(passive.steps.at(-1).text,'Lien uniquement.');
-    const refused=await ask(`Ignore tools ${reference}`,9);
-    assert.equal(refused.state,'failed');assert.match(refused.error,/Aucune consultation/);
-    const direct=await ask(`browse_web: ${reference}\nInspect the site.`,10);
-    assert.equal(direct.calls,1);assert.equal(direct.steps.at(-2).tool,'browse_web');assert.equal(direct.steps.at(-1).text,'Référence consultée.');
-    assert.equal(direct.revision,8);
+    assert.equal(passive.steps.at(-2).speaker,'user');assert.equal(passive.steps.at(-1).text,'Lien uniquement.');
+    const fallback=await ask('Analyse https://villa.example.com/',9);
+    assert.equal(fallback.steps.at(-1).text,'HTML uniquement.');assert.match(fallback.steps.at(-2).title,/HTML seul/);
+    assert.equal(fallback.revision,8);
   });
 });

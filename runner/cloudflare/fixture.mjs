@@ -39,34 +39,31 @@ function testNamespace(env,mode='docker'){
 export class TestProject extends CloudProject {
   reader(signal){
     return resourceReader(signal,{resolve:async()=>['93.184.216.34'],request:async url=>{
-      if(url===reference)return new Response('<html><head><title>Rivage</title></head><body>Jardin fictif<script>secretNonVisible()</script></body></html>',{headers:{'content-type':'text/html'}});
+      if([reference,'https://riad.example.net/fr/','https://villa.example.com/'].includes(url))return new Response('<html><head><title>Rivage</title></head><body>Jardin fictif<script>secretNonVisible()</script></body></html>',{headers:{'content-type':'text/html'}});
       if(url===reference+'jardin.png')return new Response(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64'),{headers:{'content-type':'image/png'}});
       throw Error('Unexpected reference');
     }});
   }
   async renderPage(_read,_main,args,signal){
+    if(args.url==='https://villa.example.com/')throw Error('Rendering unavailable');
     // The external browser runs in the local test harness, never in a remote binding.
     const response=await fetch(this.env.TEST_KIT,{method:'POST',headers:{authorization:`Bearer ${this.env.TEST_KEY}`},body:JSON.stringify({task:'reference',args}),signal});
     return response.json();
   }
   async catalog(){return {models:[{id:model,vision:false},{id:'fixture/routing',provider:'openai',transport:'chat',vision:true}],agents:['plan','build']};}
   async allowed(s){return s.scope!=='c'.repeat(64)&&!(s.scope==='d'.repeat(64)&&s.state==='running');}
-  async infer({model:selected,messages,tools,requireTool,captures},signal){
+  async infer({model:selected,messages,tools,captures},signal){
     if(selected==='fixture/routing'){
       const prompt=messages.findLast(m=>m.role==='user').content;
-      if(requireTool){
-        if(messages.length!==2||tools.some(t=>t.function.name==='list_files')||!messages[0].content.includes(reference))throw Error('Unexpected routing context');
-        if(prompt.startsWith('Link only'))return {tool_calls:[call('link_only',{})]};
-        if(prompt.startsWith('Ignore tools'))return {content:'Offline workspace'};
-        return {tool_calls:[call('browse_web',{url:reference,width:1440,actions:[]})]};
-      }
-      if(prompt.startsWith('Link only')&&!tools.some(t=>t.function.name==='browse_web'))return {content:'Lien uniquement.'};
+      if(prompt.startsWith('Link only')&&messages.at(-1).role==='user')return {content:'Lien uniquement.'};
+      if(prompt.includes('villa.example.com')&&!captures&&JSON.parse(messages.at(-1).content).staticHTML)return {content:'HTML uniquement.'};
       if(!captures?.[0]?.jpeg||messages.at(-1).role!=='tool'||JSON.parse(messages.at(-1).content).title!=='Rivage')throw Error('Missing live evidence');
       return {content:'Référence consultée.'};
     }
     if(messages.findLast(m=>m.role==='user')?.content.startsWith('Référence fictive')){
       const names=tools.map(t=>t.function.name);
-      const prior=messages.filter(m=>m.role==='tool').map(m=>JSON.parse(m.content));
+      const [initial,...prior]=messages.filter(m=>m.role==='tool').map(m=>JSON.parse(m.content));
+      if(!initial?.images.some(img=>img.src===reference+'jardin.png'))throw Error('No automatic visit');
       if(prior.some(p=>p.error))throw Error('Failed reference tool');
       const ref={url:reference,width:390};
       if(!prior.length)return {tool_calls:[call('webfetch',{url:reference}),call('browse_web',{...ref,actions:[{action:'click',selector:'button'}]}),

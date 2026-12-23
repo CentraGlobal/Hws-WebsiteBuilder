@@ -1,7 +1,7 @@
 import {Buffer} from 'node:buffer';
 import {resolve4,resolve6} from 'node:dns/promises';
 import ipaddr from 'ipaddr.js';
-import {publicPage,suggestedPages} from '../../src/site/web-reference.ts';
+import {publicPage,maxWebPages} from '../../src/site/web-reference.ts';
 import {captureSchema} from '../visual-context.ts';
 
 const url={type:'string',maxLength:400,description:'Exact public HTTPS URL supplied by the client.'};
@@ -16,23 +16,30 @@ export const referenceTools=[
   ['capture_reference','Capture the reference viewport. A vision model receives the JPEG; otherwise use the returned observations and compare_render.',{url,width}],
   ['compare_render','Compare the reference viewport with the current checked static project route at the same width. Reports measured differences, not a verdict.',{url,width,route:{type:'string',maxLength:300,pattern:'^/(?!/)'}}],
 ];
-export const importTool=['import_image','Import a client-authorized JPEG, PNG or WebP. Requires a line "import_image: https://…" in the current request. Choose a NEW local image path and reference it locally.',{url,path:{type:'string',minLength:1,maxLength:220}}];
+export const importTool=['import_image','Import a JPEG, PNG or WebP supplied in the brief or observed among the reference images. Use only assets with reuse rights. Choose a NEW local image path and reference it locally.',{url:{type:'string',maxLength:400},path:{type:'string',minLength:1,maxLength:220}}];
 export class ReferenceFailure extends Error {}
 const refuse=message=>{throw new ReferenceFailure(message);};
 
-// URLs are capabilities for this request, never taken from page text, tool output or the model alone.
+// Keep references scoped to the current brief. Avoid treating an email, a local file,
+// a link to insert or a URL embedded inside a signed link as a navigation request.
+const passive=/(?:\blink only\b|\bonly (?:insert|link|add)\b|\b(?:do not|don['’]t|never) (?:open|visit|browse|fetch|access|inspect)\b|\blien (?:uniquement|seulement)\b|\b(?:ne (?:pas )?|sans )(?:ouvr|consult|visit|navigu|analys)|\b(?:ajoute[rz]?|ins(?:ère|érer)|mets|add|insert|include) (?:un |le |a |the )?(?:lien|link)\b)/i;
+const candidate=/(?:^|[\s(<"'«])((?:https:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,63}(?:\/[^\s<>"'`»]*)?)(?=$|[\s<>"'`»]|[),.;:!?\]}]+(?:\s|$))/gi;
 export function destinations(prompt){
   const images=[],pages=[];
   for(const line of prompt.split(/\r?\n/)){
-    const image=line.trim().match(/^import_image:\s*(https:\/\/\S+)$/i);
-    if(image){const u=publicPage(image[1]);if(u&&images.length<6)images.push(u.href);continue;}
-    pages.push(...suggestedPages(line));
-    // A bare hostname in a brief can authorize only its HTTPS root, never an arbitrary path.
-    for(const [,host] of line.matchAll(/(?:^|\s)((?:[a-z0-9-]+\.)+[a-z]{2,63})(?=\s|$|[.,;!)](?:\s|$))/gi)){
-      const u=publicPage('https://'+host);if(u)pages.push(u.href);
+    for(const match of line.matchAll(candidate)){
+      const raw=match[1].replace(/[),.;!\]}]+$/,'');
+      const explicit=/^https:\/\//i.test(raw);
+      if(!explicit&&/\.(?:html?|css|jsx?|tsx?|json|md|png|jpe?g|gif|webp|svg|zip|pdf|txt|env|yaml|woff2?|php|vue|astro|mjs)$/i.test(raw.split('/')[0]))continue;
+      const u=publicPage(explicit?raw:'https://'+raw);
+      if(!u)continue;
+      const clause=line.slice(0,match.index).split(/[.;!?]\s+/).at(-1);
+      if(passive.test(clause)||/^\s*(?:link only|lien uniquement)\b/i.test(line))continue;
+      if(/\.(?:jpe?g|png|webp)$/i.test(u.pathname)||/^\s*import_image:/i.test(line))images.push(u.href);
+      else if(!/\.(?:mp4|mov|svg|pdf|zip|gif|avif|woff2?)$/i.test(u.pathname))pages.push(u.href);
     }
   }
-  return {pages:[...new Set(pages)].slice(0,3),images:[...new Set(images)]};
+  return {pages:[...new Set(pages)].slice(0,maxWebPages),images:[...new Set(images)].slice(0,6)};
 }
 
 const kinds={document:['text/html'],script:['text/javascript','application/javascript','application/x-javascript'],
@@ -183,9 +190,9 @@ export async function renderReference(launch,read,main,{width,actions=[]},signal
   }finally{signal.removeEventListener('abort',stop);await browser.close().catch(()=>{});}
 }
 
-export function authorize(prompt,raw,image=false){
+export function authorize(prompt,raw,image=false,observed=[]){
   const target=address(raw).href;
   const allowed=destinations(prompt);
-  if(!(image?allowed.images:allowed.pages).includes(target))refuse(image?'Ask the client to authorize a licensed image with a line: import_image: https://…':'Use an exact HTTPS page from the current client request.');
+  if(!(image?allowed.images.includes(target)||observed.includes(target):allowed.pages.includes(target)))refuse(image?'Use an image supplied by the client or observed on a consulted page.':'Use an exact HTTPS page from the current client request.');
   return target;
 }
