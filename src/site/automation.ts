@@ -4,6 +4,7 @@ const text = (max: number) => z.string().min(1).max(max);
 export const automationModelId = z.string().min(3).max(220).regex(/^[a-zA-Z0-9_.@:-]+\/[a-zA-Z0-9_./@:+-]+$/);
 const prompt = z.string().max(24_000).refine(value => !!value.trim(), 'Écrivez une consigne pour l’agent.');
 export const agentIds=['build','plan','hws-web-architect'] as const;
+export const freeGlmId='openrouter/z-ai/glm-5.3:free';
 export type AgentId=typeof agentIds[number];
 export const automationPrompt = z.strictObject({ requestId: z.uuid(), model: automationModelId, prompt, agent:z.enum(agentIds).optional(),expectedTurn:z.int().nonnegative().optional() });
 export const automationProject = automationPrompt.extend({ kind: z.literal('automation'), name: z.string().trim().min(1).max(48) });

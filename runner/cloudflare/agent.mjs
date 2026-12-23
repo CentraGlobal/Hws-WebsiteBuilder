@@ -2,7 +2,7 @@ import {DurableObject,WorkerEntrypoint} from 'cloudflare:workers';
 import {Buffer} from 'node:buffer';
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
-import {abortDecision,automationPrompt,automationSnapshot,conversationCursor,retryCompilation,retryInference,sourceChange,workspacePath} from '../../src/site/automation.ts';
+import {abortDecision,automationPrompt,automationSnapshot,conversationCursor,freeGlmId,retryCompilation,retryInference,sourceChange,workspacePath} from '../../src/site/automation.ts';
 import {json,readJson,HttpError} from '../../src/edge/http.ts';
 import {inferenceResponse} from '../inference.ts';
 import {requestStep} from '../chat-transport.ts';
@@ -215,6 +215,7 @@ export class CloudProject extends DurableObject {
       if(!await this.allowed(next))fail(403);
       const catalog=await this.catalog(),selected=catalog.models.find(m=>m.id===(item.model??s?.model));
       const agent=item.agent??s?.agent??'build';
+      if(selected?.id===freeGlmId&&agent==='hws-web-architect')fail(422);
       if(catalog.canStart===false||!selected||selected.unavailableReason||!catalog.agents.includes(agent))fail(422);
       if(agent==='hws-web-architect'){
         next.guideVersion??=this.env.HWS_PROFILE_VERSION;
@@ -317,6 +318,7 @@ export class CloudProject extends DurableObject {
       await this.ctx.storage.setAlarm(Date.now()+12*60000);guard();s.state='running';persist();
       if(!await this.allowed(s))fail(403);guard();
       if(job.type==='build'){await build(job.directory);guard();this.finish(s,'idle');return;}
+      if(s.model===freeGlmId&&s.agent==='hws-web-architect')fail(403);
       const docs=s.agent==='hws-web-architect'?await this.profile(s.guideVersion):undefined;guard();
       const check=visibleOutputAllowed(docs),briefs=this.store.briefs;
       const menu=available(s.agent,this.env.REFERENCE_BROWSER);

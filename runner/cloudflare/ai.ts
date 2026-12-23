@@ -1,5 +1,6 @@
 /// <reference types="@cloudflare/workers-types" />
 import {stepResponse} from '../chat-transport.ts';
+import {freeGlmId} from '../../src/site/automation.ts';
 import {captureSchema} from '../visual-context.ts';
 import {inventory,gateway,type CatalogEnv} from './catalog.ts';
 import {gatewayInput,gatewayOutput,type Step} from './gateway-adapters.ts';
@@ -20,6 +21,11 @@ export async function nativeStep(env:NativeEnv,input:Step,signal:AbortSignal){
     captureSchema.array().max(4).parse(input.captures);
   }
   const body=gatewayInput(selected,input);
+  if(selected.id===freeGlmId){
+    // Constrain OpenRouter routing independently of the Gateway spending policy.
+    body.provider={allow_fallbacks:false,require_parameters:true,data_collection:'deny',max_price:{prompt:0,completion:0,request:0}};
+    body.reasoning={effort:'low',exclude:true};
+  }
   const options={id:gateway,collectLog:false,skipCache:true,retries:{maxAttempts:1 as const}};
   return stepResponse(async abort=>{
     const response=selected.transport==='byok'
@@ -27,6 +33,10 @@ export async function nativeStep(env:NativeEnv,input:Step,signal:AbortSignal){
         query:{...body,model:selected.id.slice(selected.provider.length+1)}},{signal:abort,gateway:options})
       :await ai.run(selected.id,body,{signal:abort,returnRawResponse:true,gateway:options});
     if(!(response instanceof Response))throw Error('Réponse Workers AI invalide');
+    if(selected.id===freeGlmId&&response.status===429){
+      void response.body?.cancel().catch(()=>{});
+      return reject('quota',402);
+    }
     return gatewayOutput(selected,response);
   },signal);
 }

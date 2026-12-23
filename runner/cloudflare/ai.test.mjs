@@ -88,6 +88,31 @@ test('Les connecteurs BYOK utilisent uniquement le fournisseur configuré et la 
   assert.deepEqual(called,[[env.AI_GATEWAY_ID,'mistral','v1/chat/completions','model'],[env.AI_GATEWAY_ID,'openrouter','v1/chat/completions','vendor/model']]);
 });
 
+test('GLM Free : outils sans relais payant, arrêt au quota et retrait immédiat',async()=>{
+  const id='openrouter/z-ai/glm-5.3:free';
+  const env=envFor(()=>assert.fail('Unexpected native fallback'));
+  const requests=[];
+  const tool={id:'test-1',type:'function',function:{name:'list_files',arguments:'{}'}};
+  env.AI.gateway=()=>({run:async req=>{
+    requests.push(req);
+    return requests.length===1?Response.json({choices:[{message:{content:null,tool_calls:[tool]},finish_reason:'tool_calls'}]}):new Response(null,{status:429});
+  }});
+  const data={...input,model:id};
+  await assert.rejects(step(env,data),{status:422});
+  env.HWS_EXTERNAL_MODELS=[id,'openai/gpt-6.2-sol'];
+  assert.equal((await nativeCatalog(env)).models.find(m=>m.id===id).vision,false);
+  await assert.rejects(step(env,{...data,captures:[{}]}),{reason:'vision_unavailable'});
+  assert.deepEqual((await step(env,data)).tool_calls,[tool]);
+  assert.equal(requests[0].provider,'openrouter');
+  assert.equal(requests[0].query.model,'z-ai/glm-5.3:free');
+  assert.equal(requests[0].query.provider.allow_fallbacks,false);
+  assert.deepEqual(requests[0].query.provider.max_price,{prompt:0,completion:0,request:0});
+  await assert.rejects(step(env,data),{reason:'quota'});
+  env.HWS_EXTERNAL_MODELS=[];
+  await assert.rejects(step(env,data),{status:422});
+  assert.equal(requests.length,2);
+});
+
 test('Workers AI : appel natif privé et conservation des identifiants des outils',async()=>{
   let options,args,id;
   const tool={id:'call-1',type:'function',function:{name:'list_files',arguments:'{}'}};

@@ -14,7 +14,7 @@ import { agentCatalog, ModelPicker } from './model-picker';
 import { SiteCard } from './project-cards';
 import { Brand, StudioFooter } from './studio-identity';
 import { emptyWeb, webForSend, WebSourceFields, type WebDraft } from './web-source-fields';
-import type { AgentId,AutomationAvailability } from '../site/automation';
+import {freeGlmId,type AgentId,type AutomationAvailability} from '../site/automation';
 import {AgentPicker} from './agent-picker';
 import type {Profile} from '../site/accounts';
 import {CircleUserRound} from 'lucide-react';
@@ -90,7 +90,7 @@ export default function Dashboard({profile}:{profile?:Profile}) {
       const preferred=choices.find(m=>caps.models.some(c=>c.id===m.id&&c.localTest))??choices.find(m=>m.id==='openai/gpt-6.2-sol')??(choices.length===1?choices[0]:undefined);
       if(!preferred)return;
       setModel(preferred.id);
-      if(caps.agents?.includes('hws-web-architect'))setAgent('hws-web-architect');
+      if(preferred.id!==freeGlmId&&caps.agents?.includes('hws-web-architect'))setAgent('hws-web-architect');
       setSimple(caps.generationMode==='provider');
     }).catch(error => {if(attempt===discovery.current)setModelError(error instanceof Error ? error.message : 'Catalogue indisponible.');});
   }
@@ -185,9 +185,9 @@ export default function Dashboard({profile}:{profile?:Profile}) {
         {simple&&<button type="button" className="button quiet" onClick={()=>setSimple(false)}>Personnaliser le nom et les options IA · {catalog?.models.find(m=>m.id===model)?.label}</button>}
         <div hidden={simple||!automation}>
         <label className="form-label">Nom du site{!legacy&&' (facultatif)'}<input name="name" required={legacy} maxLength={48} disabled={busy} placeholder="Ex. : Mon entreprise"/></label>
-        <AgentPicker caption="Agent" available={availableAgents} value={agent} change={setAgent} disabled={busy}/>
+        <AgentPicker caption="Agent" available={model===freeGlmId?availableAgents?.filter(a=>a!=='hws-web-architect'):availableAgents} value={agent} change={setAgent} disabled={busy}/>
         {agent==='plan'&&<p className="small muted">Plan ouvre le projet en lecture seule. Passez à Build ou HWS Web Architect pour créer les fichiers.</p>}
-        <ModelPicker caption="Modèle IA" catalog={catalog} value={model} onChange={setModel} disabled={busy} build
+        <ModelPicker caption="Modèle IA" catalog={catalog} value={model} onChange={id=>{setModel(id);if(id===freeGlmId&&agent==='hws-web-architect')setAgent('build');}} disabled={busy} build
           placeholder={hasBuildModel ? 'Choisir un modèle IA' : modelError ? 'Catalogue indisponible' : catalog ? 'Aucun modèle actif' : 'Chargement des modèles…'}/>
         </div>
         {!catalog && !modelError && <p role="status" className="generation-model-note">Préparation du Studio…</p>}
@@ -197,7 +197,7 @@ export default function Dashboard({profile}:{profile?:Profile}) {
         {legacy && <WebSourceFields prompt={prompt} value={webDraft} available={webReady} disabled={busy} change={next => { setWebDraft(next); setActionError(''); }}/>}
         <p className="generation-prompt-hint"><span>Vous pourrez ajuster le brouillon avant de le publier.</span><span>{prompt.length.toLocaleString('fr-FR')} / {maximum.toLocaleString('fr-FR')}</span></p>
         {catalogOnly&&<p role="status" className="generation-model-note">Cloudflare · {catalog?.models.length} modèles détectés. La génération est désactivée en préproduction.</p>}
-        {!catalogOnly&&automation?.mode==='automation'&&automation.capabilities?.generationMode==='provider'&&<p className="small muted">{automation.capabilities.models.find(m=>m.id===model)?.localTest
+        {!catalogOnly&&automation?.mode==='automation'&&automation.capabilities?.generationMode==='provider'&&<p className="small muted">{model===freeGlmId?'GLM-5.3 Free · Essai texte et code via OpenRouter. La création se met en pause à la limite gratuite, sans passage à un modèle payant.':automation.capabilities.models.find(m=>m.id===model)?.localTest
           ? 'Essai local gratuit · Texte et code, sans analyse des images.'
           : <>{automation.capabilities.models.find(m=>m.id===model)?.vision?'Des captures de votre site et de vos références peuvent être envoyées à l’IA. ':''}Aucun plafond HWS. L’utilisation de l’IA peut être facturée selon les tarifs du fournisseur.</>}</p>}
         {actionError && <p className="inline-error" role="alert">{actionError}</p>}

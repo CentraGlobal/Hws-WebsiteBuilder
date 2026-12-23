@@ -7,7 +7,7 @@ import { ApiError, automationApi, projectApi, projectsApi, draftScope } from './
 import { HistoricalConversations } from './historical-conversations';
 import {AgentReleases} from './agent-releases';
 import {AgentPicker} from './agent-picker';
-import type {AgentId} from '../site/automation';
+import {freeGlmId,type AgentId} from '../site/automation';
 import {Dialog} from './components';
 import { AppearanceControl } from './appearance';
 import { agentCatalog, ModelPicker } from './model-picker';
@@ -156,7 +156,8 @@ export default function AgentStudio({ projectId, name, historical = false, previ
   }, [api, connected, refresh, visible]);
 
   const chosen = model || snapshot?.model || '';
-  const agent=agentChoice??snapshot?.agent??'build';
+  const requestedAgent=agentChoice??snapshot?.agent??'build';
+  const agent=chosen===freeGlmId&&requestedAgent==='hws-web-architect'?'build':requestedAgent;
   const agentReady=capabilities?.agents?.includes(agent)??agent==='build';
   const catalog=useMemo(()=>capabilities?agentCatalog(capabilities,true):undefined,[capabilities]);
   const modelReady=!capabilities?.catalogOnly&&!!catalog?.models.some(m=>m.id===chosen&&m.available);
@@ -249,10 +250,11 @@ export default function AgentStudio({ projectId, name, historical = false, previ
       }}/>
       <button className={showChoices?'icon-button attach-images':'button quiet photo-action'} type="button" aria-label="Importer des images" title="Joindre des images · JPEG, PNG ou WebP · 4 Mo par fichier" disabled={busy||locked||active||!!syncError} onClick={()=>uploadInput.current?.click()}><Paperclip size={19}/>{!showChoices&&'Ajouter des photos'}</button>
     </>}
-    {showChoices&&<><AgentPicker available={capabilities?.agents} value={agent} change={chooseAgent} disabled={busy||locked||active||!!syncError}/>
+    {showChoices&&<><AgentPicker available={chosen===freeGlmId?capabilities?.agents?.filter(a=>a!=='hws-web-architect'):capabilities?.agents} value={agent} change={chooseAgent} disabled={busy||locked||active||!!syncError}/>
     {connected || starting ? <ModelPicker catalog={catalog} value={chosen} onChange={setModel} disabled={busy || locked || active || !!catalogError} placeholder="Modèle IA"/>
       : <span className="small muted">Hors connexion</span>}</>}
       <button type="submit" aria-label="Envoyer" title="Envoyer (⌘ ou Ctrl + Entrée)" className="send-prompt" disabled={!canSend}><ArrowUp size={20}/></button></div>
+    {chosen===freeGlmId&&<p className="small muted">GLM-5.3 Free · Texte et code via OpenRouter. Essai limité, sans relais payant.</p>}
     {catalogError && <p className="small muted">Catalogue du projet : {catalogError}</p>}
     {capabilities?.catalogOnly&&<p className="small muted">Cloudflare : génération désactivée en préproduction.</p>}
   </form>;
