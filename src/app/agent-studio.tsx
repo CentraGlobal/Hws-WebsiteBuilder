@@ -81,6 +81,7 @@ export default function AgentStudio({ projectId, name, historical = false, previ
   const [dirty,setDirty]=useState(false);
   const [restore,setRestore]=useState<number>();
   const [showTools,setShowTools]=useState(false);
+  const [glmCheck,setGlmCheck]=useState('');
   const [deliveryKey,setDeliveryKey]=useState(0);
   const [model, setModel] = useState('');
   const [agentChoice,chooseAgent]=useState<AgentId>();
@@ -260,6 +261,14 @@ export default function AgentStudio({ projectId, name, historical = false, previ
       : <span className="small muted">Hors connexion</span>}</>}
       <button type="submit" aria-label="Envoyer" title="Envoyer (⌘ ou Ctrl + Entrée)" className="send-prompt" disabled={!canSend}><ArrowUp size={20}/></button></div>
     {chosen===freeGlmId&&<p className="small muted">GLM-5.3 Free · Texte et code via OpenRouter. Essai limité, sans relais payant.</p>}
+    {chosen===freeGlmId&&showTools&&canDeploy&&modelReady&&connected&&!locked&&<>
+      <button type="button" className="button quiet" disabled={busy||active} onClick={()=>void execute(async()=>{
+        setGlmCheck('');
+        const result=await api.checkGlm();
+        setGlmCheck(result.verified?'GLM a généré le titre de test.':result.status===200?'GLM a répondu sans le titre attendu.':`Test de connexion refusé ou indisponible (${result.status}).`);
+      })}>Tester GLM sans envoyer le projet</button>
+      {glmCheck&&<p className="small" role="status">{glmCheck}</p>}
+    </>}
     {catalogError && <p className="small muted">Catalogue du projet : {catalogError}</p>}
     {capabilities?.catalogOnly&&<p className="small muted">Cloudflare : génération désactivée en préproduction.</p>}
   </form>;

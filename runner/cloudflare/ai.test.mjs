@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {nativeCatalog,nativeStep} from './ai.ts';
+import {checkFreeGlm,nativeCatalog,nativeStep} from './ai.ts';
 import {requestStep} from '../chat-transport.ts';
 
 const model='@cf/moonshotai/kimi-k2.6';
@@ -121,6 +121,20 @@ test('GLM : distinguer plafond de clé, compte et saturation sans exposer le mes
     env.AI.gateway=()=>({run:async()=>Response.json({error:{message:'private test',metadata:{limit_source}}},{status,headers:{'retry-after':'15'}})});
     await assert.rejects(step(env,{...input,model:id}),e=>e.status===status&&e.reason===reason&&!JSON.stringify(e).includes('private test'));
   }
+});
+
+test('Diagnostic gratuit : vérifie le titre sans relayer de contenu ni lancer un modèle de secours',async()=>{
+  const env=envFor(()=>assert.fail());
+  const calls=[];
+  env.AI.gateway=()=>({run:async ({query})=>{
+    calls.push(query);
+    return Response.json({choices:[{message:{content:'<h1>Riad Test</h1>'},finish_reason:'stop'}]});
+  }});
+  assert.deepEqual(await checkFreeGlm(env),{status:422,verified:false});
+  env.HWS_EXTERNAL_MODELS=['openrouter/z-ai/glm-5.3:free'];
+  assert.deepEqual(await checkFreeGlm(env),{status:200,verified:true});
+  assert.equal(calls.length,1);assert.equal(calls[0].model,'z-ai/glm-5.3:free');
+  assert.equal(calls[0].provider.max_price.completion,0);
 });
 
 test('Workers AI : appel natif privé et conservation des identifiants des outils',async()=>{

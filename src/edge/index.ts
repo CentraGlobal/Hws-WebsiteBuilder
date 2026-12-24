@@ -547,6 +547,16 @@ export class ProjectDirectory extends DurableObject<Env> {
     }
     if (item.archived) throw new HttpError(423, 'Ce projet est archivé. Restaurez-le depuis le tableau de bord.');
     const runtime=new AgentRuntime(this.env,this.ctx.id.toString(),item.automation?.placement);
+    if(path==='/automation/glm-check'&&request.method==='POST'){
+      if(this.env.HWS_STUDIO_ONLY!=='1'||this.env.HWS_RUNTIME!=='authenticated'||request.headers.get('X-HWS-Trusted-Role')!=='owner')return closed();
+      z.strictObject({}).parse(await readJson(request,64));
+      this.ctx.storage.transactionSync(()=>{
+        const now=Date.now();
+        if((store.get<number>('nextGlmCheck')??0)>now)throw new HttpError(429,'Patientez une minute avant un nouveau test.');
+        store.put('nextGlmCheck',now+60000);
+      });
+      return json(await runtime.checkGlm());
+    }
     if (path==='/automation/hosting') {
       const zone=deliveryZone(this.env);
       const owner=zone==='localhost'&&this.env.HWS_ACCOUNTS!=='1'||request.headers.get('X-HWS-Trusted-Role')==='owner';

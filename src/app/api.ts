@@ -93,6 +93,7 @@ export function automationApi(id: string) {
   const root = `projects/${id}/automation`;
   return {
     snapshot: (signal?: AbortSignal) => call<AutomationSnapshot & { name: string }>(root, { signal }),
+    checkGlm:()=>call<{status:number;verified:boolean}>(`${root}/glm-check`,payload('POST',{})),
     hosting: (signal?: AbortSignal) => call<HostingStatus>(`${root}/hosting`,{signal}),
     proof:(rid:string,width:390|1440)=>`/api/${root}/proofs/${rid}/${width}`,
     changeHosting: (input:PublicationDecision) => call<HostingStatus>(`${root}/hosting`,payload('POST',input)),

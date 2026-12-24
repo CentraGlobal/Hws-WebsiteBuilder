@@ -5,6 +5,7 @@ import {z} from 'zod';
 import {abortDecision,automationPrompt,automationSnapshot,conversationCursor,freeGlmId,retryCompilation,retryInference,sourceChange,workspacePath} from '../../src/site/automation.ts';
 import {json,readJson,HttpError} from '../../src/edge/http.ts';
 import {inferenceResponse} from '../inference.ts';
+import {checkFreeGlm} from './ai.ts';
 import {requestStep} from '../chat-transport.ts';
 import {fitContext,interruption} from '../agent-session.mjs';
 import {contextPolicy,limitedList} from '../context-policy.mjs';
@@ -100,6 +101,7 @@ export class StudioAgent extends WorkerEntrypoint {
     if(url.origin!=='https://hws-agent.internal'||req.headers.has('Origin')||!scope||!/^[a-f0-9]{64}$/.test(scope))return json({},403);
     try {
       if(url.pathname==='/v1/capabilities'&&req.method==='GET')return json(await capabilities(this.env));
+      if(url.pathname==='/v1/glm-check'&&req.method==='POST')return json(await checkFreeGlm(this.env));
       const id=url.pathname.match(/^\/v1\/workspaces\/([0-9a-f-]{36})(?:\/|$)/)?.[1];
       if(!z.uuid().safeParse(id).success)return json({},404);
       return await this.env.SITES.getByName(`${scope}:${id}`).fetch(req);
