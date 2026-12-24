@@ -75,7 +75,7 @@ export const automationSnapshot = z.object({
   repository:z.enum(['blocked','synced','pending','retrying']).optional(),
   calls:z.number().int().nonnegative().optional(),
   inference:z.object({seconds:z.int().nonnegative(),receiving:z.boolean()}).optional(),
-  pauseReason:z.enum(['access','stalled','quota','provider','timeout','first_response_timeout','stream_idle','upstream_timeout','runner_timeout','stream_interrupted','runner_interrupted','catalog_timeout']).optional(),
+  pauseReason:z.enum(['access','stalled','quota','provider','timeout','first_response_timeout','stream_idle','upstream_timeout','runner_timeout','stream_interrupted','runner_interrupted','catalog_timeout','key_limit','credit_limit','workspace_limit','free_rate','free_billing']).optional(),
   agent:z.enum(agentIds).optional(),
   revision:z.number().int().nonnegative().optional(), selected:z.uuid().optional(),versions:z.array(artifactVersion).max(6).optional(),
   build:z.object({phase:z.enum(['building','checking','ready','failed']),detail:text(240),revision:z.number()}).optional(),

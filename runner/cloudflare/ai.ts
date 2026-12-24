@@ -33,10 +33,6 @@ export async function nativeStep(env:NativeEnv,input:Step,signal:AbortSignal){
         query:{...body,model:selected.id.slice(selected.provider.length+1)}},{signal:abort,gateway:options})
       :await ai.run(selected.id,body,{signal:abort,returnRawResponse:true,gateway:options});
     if(!(response instanceof Response))throw Error('Réponse Workers AI invalide');
-    if(selected.id===freeGlmId&&response.status===429){
-      void response.body?.cancel().catch(()=>{});
-      return reject('quota',402);
-    }
     return gatewayOutput(selected,response);
   },signal);
 }

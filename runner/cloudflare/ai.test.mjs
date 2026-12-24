@@ -107,10 +107,20 @@ test('GLM Free : outils sans relais payant, arrêt au quota et retrait immédiat
   assert.equal(requests[0].query.model,'z-ai/glm-5.3:free');
   assert.equal(requests[0].query.provider.allow_fallbacks,false);
   assert.deepEqual(requests[0].query.provider.max_price,{prompt:0,completion:0,request:0});
-  await assert.rejects(step(env,data),{reason:'quota'});
+  await assert.rejects(step(env,data),{status:429});
   env.HWS_EXTERNAL_MODELS=[];
   await assert.rejects(step(env,data),{status:422});
   assert.equal(requests.length,2);
+});
+
+test('GLM : distinguer plafond de clé, compte et saturation sans exposer le message du fournisseur',async()=>{
+  const id='openrouter/z-ai/glm-5.3:free';
+  const env=envFor(()=>assert.fail('Unexpected native fallback'));
+  env.HWS_EXTERNAL_MODELS=[id];
+  for(const [status,limit_source,reason] of [[402,'openrouter_key_limit','key_limit'],[403,'openrouter_key_limit','key_limit'],[402,'openrouter_credits','credit_limit'],[402,'openrouter_in_flight_budget','throttle'],[403,'openrouter_workspace_budget','workspace_limit'],[429,'openrouter_guardrail_rate_limit','throttle']]){
+    env.AI.gateway=()=>({run:async()=>Response.json({error:{message:'private test',metadata:{limit_source}}},{status,headers:{'retry-after':'15'}})});
+    await assert.rejects(step(env,{...input,model:id}),e=>e.status===status&&e.reason===reason&&!JSON.stringify(e).includes('private test'));
+  }
 });
 
 test('Workers AI : appel natif privé et conservation des identifiants des outils',async()=>{

@@ -405,6 +405,25 @@ test('création mobile en une consigne, sans nom ni réglage technique',async({p
   expect((await post).postDataJSON()).toEqual({name:expect.stringMatching(/^Mon site \d+$/),model:'openai/gpt-6.2-sol',agent:'hws-web-architect',prompt,kind:'automation',requestId:expect.any(String)});
 });
 
+test('GLM Free : une clé bloquée et une saturation affichent des indications distinctes sans renvoi',async({page})=>{
+  const project=await createTestProject(page.request,'Site test GLM','blank');
+  const model='openrouter/z-ai/glm-5.3:free';
+  const caps={runtime:'Test',models:[{id:model,label:'GLM-5.3 Free',provider:'openrouter'}],canCreate:true,tools:[]};
+  const state={model,state:'paused',pauseReason:'key_limit',canRetry:true,steps:[],permissions:[],turn:1,revision:0};
+  let posts=0;
+  await page.route(`**${project.api}/automation**`,route=>{
+    if(route.request().method()!=='GET'){posts++;return route.abort();}
+    return route.fulfill({json:route.request().url().endsWith('capabilities')?caps:state});
+  });
+  await page.goto(project.editor);
+  const pause=page.getByRole('region',{name:'Suite de la session'});
+  await expect(pause).toContainText('la clé du Studio a atteint son plafond');
+  state.pauseReason='free_rate';await page.reload();
+  await expect(pause).toContainText('Le service gratuit limite les demandes');
+  await expect(pause).not.toContainText('crédit');
+  expect(posts).toBe(0);
+});
+
 test('GLM Free : choix explicite, profil Build et envoi sur la variante gratuite',async({page})=>{
   const model='openrouter/z-ai/glm-5.3:free';
   const models=[{id:'openai/gpt-6.2-sol',provider:'openai',label:'Sol'},{id:model,provider:'openrouter',label:'GLM-5.3 Free'}];

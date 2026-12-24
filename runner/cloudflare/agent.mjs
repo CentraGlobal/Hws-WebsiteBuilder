@@ -510,10 +510,15 @@ export class CloudProject extends DurableObject {
       await this.ctx.storage.setAlarm(Date.now()+1);
     }catch(error){
       if(signal.aborted)return;
-      if(error.status===403){s.pauseReason='access';this.finish(s,'paused');}
+      if(job?.type==='generate'&&s.model===freeGlmId&&['key_limit','credit_limit','workspace_limit'].includes(error.reason)){
+        s.canRetry=true;s.pauseReason=error.reason;this.finish(s,'paused');
+      }else if(error.status===403){s.pauseReason='access';this.finish(s,'paused');}
       else if(job?.type==='generate'){
         s.canRetry=true;
-        if(error.reason==='quota'||error.status===402){s.pauseReason='quota';this.finish(s,'paused');}
+        if(s.model===freeGlmId&&(error.reason==='throttle'||error.status===429&&error.reason!=='quota')){
+          s.pauseReason='free_rate';this.finish(s,'paused');
+        }else if(s.model===freeGlmId&&error.status===402){s.pauseReason='free_billing';this.finish(s,'paused');}
+        else if(error.reason==='quota'||error.status===402){s.pauseReason='quota';this.finish(s,'paused');}
         else this.finish(s,'failed',interruption(error,'inference',s.calls));
       }else this.finish(s,'failed','Échec de la compilation privée.');
     }finally{if(this.controller===controller)this.controller=undefined;}

@@ -38,6 +38,11 @@ function progressText(site:Snapshot){
 const toolLabel = { pending: 'En attente', running: 'En cours', completed: 'Terminé', error: 'Échec' } as const;
 const reviewLabel={verified:'Revue effectuée par le modèle',fix:'Corrections identifiées',missing_input:'Informations à compléter',incomplete:'Revue incomplète · résultat non validé'};
 const pauseText={
+  key_limit:'OpenRouter bloque la création car la clé du Studio a atteint son plafond. L’administrateur doit vérifier cette limite avant de réessayer.',
+  credit_limit:'OpenRouter a refusé la demande pour une limite de crédit du compte. Contactez l’administrateur du Studio.',
+  workspace_limit:'Le budget de l’espace OpenRouter bloque cette demande. Contactez l’administrateur du Studio.',
+  free_rate:'Le service gratuit limite les demandes pour le moment. Attendez avant de cliquer sur Réessayer. Votre demande est enregistrée.',
+  free_billing:'La demande gratuite a été refusée pour une limite de crédit. L’administrateur doit vérifier la connexion à OpenRouter.',
   quota:'Une limite du service de création a été atteinte. Réessayez plus tard ou contactez l’assistance.',
   access:'Le projet ou l’abonnement n’est plus actif.',
   stalled:'La modification n’a pas abouti. Indiquez ce que vous souhaitez changer en priorité.',
