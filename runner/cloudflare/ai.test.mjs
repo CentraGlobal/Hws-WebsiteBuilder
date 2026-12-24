@@ -48,9 +48,26 @@ test('Catalogue dynamique paginé, dédoublonné, sans identifiants ni requête 
   await assert.rejects(step(env,{...input,model:'openai/new'}),{status:422});
 });
 
-test('Une panne du catalogue public laisse les modèles natifs consultables',async()=>{
-  const data=await nativeCatalog(envFor(()=>assert.fail()),async()=>new Response(null,{status:503}));
+test('Panne transitoire : retrouver le modèle autorisé sans lancer d’inférence ni autoriser un autre fournisseur',async()=>{
+  const env=envFor(()=>assert.fail('Unexpected inference'));
+  env.HWS_EXTERNAL_MODELS=['openai/gpt-6.2-sol'];
+  let attempts=0;
+  const data=await nativeCatalog(env,async()=>++attempts===1?new Response(null,{status:503}):page([listed('openai/gpt-6.2-sol'),listed('other/test')]));
+  assert.equal(attempts,2);assert.equal(data.catalogStatus,'complete');
+  assert.equal(data.models.find(m=>m.id==='openai/gpt-6.2-sol').unavailableReason,undefined);
+  assert.ok(data.models.find(m=>m.id==='other/test').unavailableReason);
+});
+
+test('Une panne laisse les modèles natifs consultables et la vérification suivante détecte le retour du service',async()=>{
+  const env=envFor(()=>assert.fail('Unexpected inference'));
+  let attempts=0;
+  const data=await nativeCatalog(env,async()=>{attempts++;return new Response(null,{status:503});});
+  assert.equal(attempts,2);
   assert.equal(data.catalogStatus,'hosted-only');assert.deepEqual(data.models.map(m=>m.id),[model]);
+  const restored=await nativeCatalog(env,async()=>page([listed('openai/gpt-6.2-sol')]));
+  assert.equal(restored.catalogStatus,'complete');
+  assert.ok(restored.models.some(m=>m.id==='openai/gpt-6.2-sol'));
+  assert.deepEqual(await nativeCatalog(env,async()=>assert.fail('Complete cache ignored')),restored);
 });
 
 for(const [ref,format] of [['openai/new','responses'],['anthropic/new','anthropic-messages'],['google/new','chat-completions']]){

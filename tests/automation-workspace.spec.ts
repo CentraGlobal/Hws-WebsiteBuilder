@@ -421,6 +421,35 @@ for(const width of [390,1440])test(`catalogue Cloudflare : filtres, motifs et g�
   expect(sends).toBe(0);
 });
 
+test('catalogue partiel : attendre Sol, conserver la consigne et ne rien envoyer automatiquement',async({page})=>{
+  let checks=0;
+  const sent:unknown[]=[];
+  await page.route('**/api/automation',route=>{
+    const recovered=++checks>1;
+    const models=[{id:'@cf/test',label:'Alternative',provider:'Test'}];
+    if(recovered)models.push({id:'openai/gpt-6.2-sol',label:'Sol',provider:'Test'});
+    return route.fulfill({json:{mode:'automation',capabilities:{runtime:'Recette',canCreate:true,generationMode:'provider',catalogStatus:recovered?'complete':'hosted-only',models,tools:[]}}});
+  });
+  await page.route('**/api/projects',route=>{
+    if(route.request().method()!=='POST')return route.continue();
+    sent.push(route.request().postDataJSON());
+    return route.fulfill({status:422,json:{error:'Recette'}});
+  });
+  await page.goto('/');await page.getByRole('button',{name:'Refuser l’optionnel'}).click();
+  await page.getByRole('button',{name:'Créer un site',exact:true}).click();
+  const form=page.getByRole('dialog',{name:'Créer un site'});
+  const input=form.getByLabel('Décrivez votre site');
+  await input.fill(prompt);
+  await expect(form.getByRole('button',{name:'Vérifier à nouveau'})).toBeVisible();
+  await expect(form.locator('[type=submit]')).toBeDisabled();
+  await form.getByRole('button',{name:'Vérifier à nouveau'}).click();
+  const create=form.getByRole('button',{name:'Créer mon site'});
+  await expect(create).toBeEnabled();await expect(input).toHaveValue(prompt);
+  expect(sent).toHaveLength(0);expect(checks).toBe(2);
+  await create.click();await expect(form.getByRole('alert')).toBeVisible();
+  expect(sent).toEqual([expect.objectContaining({model:'openai/gpt-6.2-sol',prompt})]);
+});
+
 test('création mobile en une consigne, sans nom ni réglage technique',async({page})=>{
   const models=['astra','sol'].map(id=>({id:`openai/gpt-6.2-${id}`,label:id,provider:'Test'}));
   await page.route('**/api/automation',route=>route.fulfill({json:{mode:'automation',capabilities:{runtime:'Recette',canCreate:true,generationMode:'provider',agents:['build','plan','hws-web-architect'],models,tools:[]}}}));

@@ -6,6 +6,8 @@
     "node": ">=22"
   },
   "scripts": {
+    "codex:dev": "node scripts/codex-dev.mjs",
+    "codex:status": "node scripts/codex-dev.mjs --status",
     "dev": "npm run build && wrangler dev --local --ip 127.0.0.1 --port 8787 --var DEMO_MODE:1",
     "dev:trial": "npm run dev:builder",
     "dev:trial:external": "npm run build && wrangler dev --local --ip 127.0.0.1 --port 8790 --var DEMO_MODE:1 --var HWS_COMMERCE:trial --persist-to .wrangler/trial",

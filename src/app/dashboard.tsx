@@ -87,7 +87,7 @@ export default function Dashboard({profile}:{profile?:Profile}) {
       const caps=data.capabilities;
       if(!caps?.canCreate||caps.catalogOnly)return;
       const choices=catalog.models.filter(m=>m.available&&m.build!==false);
-      const preferred=choices.find(m=>caps.models.some(c=>c.id===m.id&&c.localTest))??choices.find(m=>m.id==='openai/gpt-6.2-sol')??(choices.length===1?choices[0]:undefined);
+      const preferred=choices.find(m=>caps.models.some(c=>c.id===m.id&&c.localTest))??choices.find(m=>m.id==='openai/gpt-6.2-sol')??(choices.length===1&&!caps.catalogStatus?choices[0]:undefined);
       if(!preferred)return;
       setModel(preferred.id);
       if(!studioBase&&caps.agents?.includes('hws-web-architect'))setAgent('hws-web-architect');
@@ -193,6 +193,7 @@ export default function Dashboard({profile}:{profile?:Profile}) {
         </div>
         {!catalog && !modelError && <p role="status" className="generation-model-note">Préparation du Studio…</p>}
         {modelError && <div><p role="alert" className="inline-error">{modelError}</p><button className="button secondary" type="button" onClick={loadModels}>Réessayer</button></div>}
+        {catalog?.catalogStatus==='hosted-only'&&catalog.state==='ready'&&!catalogOnly&&!model&&<div role="status">Le service habituel est momentanément indisponible. Votre description est conservée. <button type="button" className="button secondary" onClick={loadModels}>Vérifier à nouveau</button></div>}
         {catalog?.state === 'inactive' && <div className="generation-model-note"><p>{legacy ? 'Les API IA ne sont pas activées. Vous pouvez préparer votre prompt ; aucun site de démonstration ne sera créé à sa place.'
           : 'La création est temporairement indisponible. Votre description reste dans ce formulaire.'}</p>{!legacy && <button type="button" className="button quiet" onClick={loadModels}>Vérifier la connexion</button>}</div>}
         {legacy && <WebSourceFields prompt={prompt} value={webDraft} available={webReady} disabled={busy} change={next => { setWebDraft(next); setActionError(''); }}/>}

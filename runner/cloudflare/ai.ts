@@ -12,7 +12,7 @@ export async function nativeStep(env:NativeEnv,input:Step,signal:AbortSignal){
   // An alarm may outlive an approval or a configuration change. Never trust the UI or a queued model.
   if(env.AI_MODE!=='workers-ai'||!env.AI||env.AI_GATEWAY_ID!==gateway)return reject('access_denied',403);
   const ai=env.AI;
-  const selected=(await inventory(env)).models.find(m=>m.id===input.model);
+  const selected=(await inventory(env,fetch,true)).models.find(m=>m.id===input.model);
   if(!selected?.transport||selected.unavailableReason)return reject('model_unavailable',422);
   if(!selected.id.startsWith('@cf/')&&!env.HWS_EXTERNAL_MODELS?.includes(selected.id))return reject('access_denied',403);
   if(input.captures?.length){

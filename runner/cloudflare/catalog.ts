@@ -93,14 +93,23 @@ export async function gatewayModels(fetcher:typeof fetch=fetch){
 }
 
 type Inventory={models:Model[];catalogStatus:'complete'|'hosted-only'|'gateway-only'};
+async function discoverGateway(fetcher:typeof fetch){
+  // Retry discovery only. Discard any partial pagination; inference must never be replayed here.
+  try{return await gatewayModels(fetcher);}
+  catch{
+    await new Promise(resolve=>setTimeout(resolve,350));
+    return gatewayModels(fetcher).catch(()=>null);
+  }
+}
 // Cache settled metadata only. Bindings, promises and request signals must not cross requests.
 const cache=new WeakMap<NonNullable<CatalogEnv['AI']>,{expires:number;data:Inventory}>();
-export async function inventory(env:CatalogEnv,fetcher:typeof fetch=fetch):Promise<Inventory>{
+export async function inventory(env:CatalogEnv,fetcher:typeof fetch=fetch,usePartialCache=false):Promise<Inventory>{
   const ai=env.AI;
   if(!ai||typeof ai.run!=='function'||env.AI_GATEWAY_ID!==gateway||!['workers-ai-catalog','workers-ai'].includes(env.AI_MODE??''))throw Error('Workers AI non configuré');
   let data=cache.get(ai);
-  if(!data||data.expires<=Date.now()){
-    const [native,publicRows]=await Promise.all([hosted(ai,env.HWS_CHAT_SCHEMAS??[]).catch(()=>null),gatewayModels(fetcher).catch(()=>null)]);
+  // An explicit catalogue check must see recovery immediately, even in a warm Worker.
+  if(!data||data.expires<=Date.now()||(!usePartialCache&&data.data.catalogStatus!=='complete')){
+    const [native,publicRows]=await Promise.all([hosted(ai,env.HWS_CHAT_SCHEMAS??[]).catch(()=>null),discoverGateway(fetcher)]);
     if(!native&&!publicRows)throw Error('Catalogue indisponible');
     const catalogStatus=!native?'gateway-only':!publicRows?'hosted-only':'complete';
     data={expires:Date.now()+(catalogStatus==='complete'?900000:30000),data:{models:[...(native??[]),...(publicRows??[])],catalogStatus}};
