@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {checkFreeGlm,nativeCatalog,nativeStep} from './ai.ts';
+import {nativeCatalog,nativeStep} from './ai.ts';
 import {requestStep} from '../chat-transport.ts';
 
 const model='@cf/moonshotai/kimi-k2.6';
@@ -19,13 +19,13 @@ test('Workers AI : lecture du catalogue sans dépense, refus des modèles absent
   const env=envFor(()=>{runs++;});
   env.AI_MODE='workers-ai-catalog';
   env.AI.models=async()=>[row,{...row,name:'@cf/openai/gpt-oss-120b'},
-    {...row,name:'@cf/zai-org/glm-5.3',properties:[]},{...row,name:'dynamic/route'}];
+    {...row,name:'@cf/test/unsupported',properties:[]},{...row,name:'dynamic/route'}];
   const {models}=await nativeCatalog(env);
   assert.deepEqual(models.filter(m=>!m.unavailableReason).map(m=>m.id),[model]);assert.equal(models[0].contextTokens,262144);
   assert.equal(models.length,3);
   await assert.rejects(step(env),{status:403});
   env.AI_MODE='workers-ai';
-  await assert.rejects(step(env,{...input,model:'@cf/zai-org/glm-5.3'}),{status:422});
+  await assert.rejects(step(env,{...input,model:'@cf/test/unsupported'}),{status:422});
   await assert.rejects(step(env,{...input,captures:[{}]}),{reason:'vision_unavailable'});
   await assert.rejects(step({...env,AI_GATEWAY_ID:'other'}),{status:403});
   assert.equal(runs,0);
@@ -86,55 +86,6 @@ test('Les connecteurs BYOK utilisent uniquement le fournisseur configuré et la 
   for(const ref of env.HWS_EXTERNAL_MODELS)assert.equal((await step(env,{...input,model:ref})).content,'OK');
   await assert.rejects(step(env,{...input,model:'openrouter/other/model'}),{status:422});
   assert.deepEqual(called,[[env.AI_GATEWAY_ID,'mistral','v1/chat/completions','model'],[env.AI_GATEWAY_ID,'openrouter','v1/chat/completions','vendor/model']]);
-});
-
-test('GLM Free : outils sans relais payant, arrêt au quota et retrait immédiat',async()=>{
-  const id='openrouter/z-ai/glm-5.3:free';
-  const env=envFor(()=>assert.fail('Unexpected native fallback'));
-  const requests=[];
-  const tool={id:'test-1',type:'function',function:{name:'list_files',arguments:'{}'}};
-  env.AI.gateway=()=>({run:async req=>{
-    requests.push(req);
-    return requests.length===1?Response.json({choices:[{message:{content:null,tool_calls:[tool]},finish_reason:'tool_calls'}]}):new Response(null,{status:429});
-  }});
-  const data={...input,model:id};
-  await assert.rejects(step(env,data),{status:422});
-  env.HWS_EXTERNAL_MODELS=[id,'openai/gpt-6.2-sol'];
-  assert.equal((await nativeCatalog(env)).models.find(m=>m.id===id).vision,false);
-  await assert.rejects(step(env,{...data,captures:[{}]}),{reason:'vision_unavailable'});
-  assert.deepEqual((await step(env,data)).tool_calls,[tool]);
-  assert.equal(requests[0].provider,'openrouter');
-  assert.equal(requests[0].query.model,'z-ai/glm-5.3:free');
-  assert.equal(requests[0].query.provider.allow_fallbacks,false);
-  assert.deepEqual(requests[0].query.provider.max_price,{prompt:0,completion:0,request:0});
-  await assert.rejects(step(env,data),{status:429});
-  env.HWS_EXTERNAL_MODELS=[];
-  await assert.rejects(step(env,data),{status:422});
-  assert.equal(requests.length,2);
-});
-
-test('GLM : distinguer plafond de clé, compte et saturation sans exposer le message du fournisseur',async()=>{
-  const id='openrouter/z-ai/glm-5.3:free';
-  const env=envFor(()=>assert.fail('Unexpected native fallback'));
-  env.HWS_EXTERNAL_MODELS=[id];
-  for(const [status,limit_source,reason] of [[402,'openrouter_key_limit','key_limit'],[403,'openrouter_key_limit','key_limit'],[402,'openrouter_credits','credit_limit'],[402,'openrouter_in_flight_budget','throttle'],[403,'openrouter_workspace_budget','workspace_limit'],[429,'openrouter_guardrail_rate_limit','throttle']]){
-    env.AI.gateway=()=>({run:async()=>Response.json({error:{message:'private test',metadata:{limit_source}}},{status,headers:{'retry-after':'15'}})});
-    await assert.rejects(step(env,{...input,model:id}),e=>e.status===status&&e.reason===reason&&!JSON.stringify(e).includes('private test'));
-  }
-});
-
-test('Diagnostic gratuit : vérifie le titre sans relayer de contenu ni lancer un modèle de secours',async()=>{
-  const env=envFor(()=>assert.fail());
-  const calls=[];
-  env.AI.gateway=()=>({run:async ({query})=>{
-    calls.push(query);
-    return Response.json({choices:[{message:{content:'<h1>Riad Test</h1>'},finish_reason:'stop'}]});
-  }});
-  assert.deepEqual(await checkFreeGlm(env),{status:422,verified:false});
-  env.HWS_EXTERNAL_MODELS=['openrouter/z-ai/glm-5.3:free'];
-  assert.deepEqual(await checkFreeGlm(env),{status:200,verified:true});
-  assert.equal(calls.length,1);assert.equal(calls[0].model,'z-ai/glm-5.3:free');
-  assert.equal(calls[0].provider.max_price.completion,0);
 });
 
 test('Workers AI : appel natif privé et conservation des identifiants des outils',async()=>{

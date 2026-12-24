@@ -3,16 +3,6 @@ import {z} from 'zod';
 // Interpret only upstream errors, never generated content. The private transport
 // passes a category and wait time, not provider messages or account information.
 export function providerLimit(status:number, payload:unknown, retryHeader:string|null) {
-  if(status===402||status===403){
-    const source=z.object({error:z.object({metadata:z.object({limit_source:z.string()})})}).safeParse(payload);
-    switch(source.data?.error.metadata.limit_source){
-      case 'openrouter_key_limit': return {reason:'key_limit'};
-      case 'openrouter_in_flight_budget': return {reason:'throttle'};
-      case 'openrouter_credits': return {reason:'credit_limit'};
-      case 'openrouter_workspace_budget':
-      case 'openrouter_guardrail_budget': return {reason:'workspace_limit'};
-    }
-  }
   const text=JSON.stringify(payload??'').slice(0,32000).toLowerCase().replace(/[-_]/g,' ');
   if(status===402||/insufficient (quota|funds|credits?|balance)|billing hard limit|quota (?:has been )?(?:exhausted|exceeded|reached)|exceeded (?:your )?(?:current )?quota|(?:usage|spending|monthly|daily|credit|billing) limit (?:has been )?(?:exceeded|reached)|(?:out of|not enough) credits|credit balance is too low|budget exceeded/.test(text)) {
     return {reason:'quota'};

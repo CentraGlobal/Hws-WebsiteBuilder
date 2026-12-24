@@ -27,6 +27,7 @@
     "test:isolated": "node --experimental-strip-types --test runner/isolated.test.mjs",
     "test:delivery": "npm run build && node --experimental-strip-types --test runner/delivery.test.mjs",
     "test:automation": "playwright test --config playwright.automation.config.ts",
+    "check:staging": "node scripts/check-staging-access.mjs && node scripts/check-staging-journey.mjs",
     "check": "tsc --noEmit && node scripts/check-boundaries.mjs",
     "test:e2e": "playwright test"
   },

@@ -1,5 +1,5 @@
 /// <reference types="@cloudflare/workers-types" />
-import { z } from 'zod';
+import type { z } from 'zod';
 import {abortDecision,conversationCursor,conversationPage,retryCompilation,retryInference,sourceChange} from '../site/automation';
 import {replicatedPage} from './conversations';
 import { automationFile, automationPrompt, automationReceipt, automationSnapshot, automationTree, permissionDecision, permissionIdPattern, runtimeCapabilities, workspacePath, type AutomationPrompt } from '../site/automation';
@@ -111,7 +111,6 @@ export class AgentRuntime {
   }
 
   capabilities() { return this.call('/v1/capabilities',runtimeCapabilities); }
-  checkGlm(){return this.call('/v1/glm-check',z.strictObject({status:z.int().min(100).max(599),verified:z.boolean()}),'POST');}
   snapshot(id:string) { return this.call(`/v1/workspaces/${id}`,automationSnapshot); }
   async artifact(id:string,rid:string) {
     const result=await this.request(`/v1/workspaces/${id}/artifacts/${rid}`);

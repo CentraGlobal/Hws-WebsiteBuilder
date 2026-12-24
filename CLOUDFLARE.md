@@ -55,12 +55,6 @@ Les formats externes Chat Completions, Responses et Anthropic Messages sont adap
 
 Après accord budgétaire seulement, `HWS_STAGING_ENABLE_AI=1` configure le moteur en `workers-ai`. Chaque étape vérifie le modèle puis appelle `AI.run()` avec la passerelle dédiée, sans cache, collecte de contenu ou relance automatique. Une limite de requêtes ne garantit pas un plafond de dépenses. Pour suspendre les inférences, remettre le paramètre à `0` et redéployer le moteur.
 
-### GLM-5.3 Free temporaire (préproduction)
-
-Dans AI Gateway `hws-site-builder-staging`, configurer une clé OpenRouter dédiée comme clé fournisseur par défaut et autoriser uniquement la variante `z-ai/glm-5.3:free` pour cette intégration. Ajouter `openrouter/z-ai/glm-5.3:free` à `HWS_EXTERNAL_MODELS` du Moteur, conserver les autres entrées et redéployer. Tester sur un projet fictif via Options avancées → Modèle IA → GLM-5.3 Free. Le choix explicite envoie les échanges du projet et les résultats textuels des outils à OpenRouter. Build et Plan uniquement, sans guides privés Architecte ni captures. La requête exige un tarif nul et refuse les routes de secours et la collecte des données. Si aucune route ne satisfait ces contraintes, l’appel peut échouer. Un HTTP 429 suspend la demande. Les coûts d’infrastructure restent distincts.
-
-Pour retirer le modèle, supprimer cette entrée de la liste, redéployer le Moteur, puis retirer sa règle et la clé dédiée. Une demande enregistrée sous GLM ne bascule pas sur GPT.
-
 ### Premier démarrage depuis le navigateur
 
 Le [déploiement des conteneurs par Workers Builds](https://developers.cloudflare.com/containers/guides/deploy/#deploy-with-workers-builds) prend en charge le Dockerfile. Les commandes du tableau sont des **réglages du tableau de bord**, exécutés par Cloudflare, sans connexion Wrangler sur le poste. Utiliser la racine du dépôt privé `CentraGlobal/Hws-WebsiteBuilder`, Node 24, le même commit vérifié sur `main` et des projets de build distincts. Désactiver les builds des autres branches : même sans déploiement complet, ils peuvent publier des images. Ne pas accepter la configuration locale `wrangler.jsonc` détectée par défaut.

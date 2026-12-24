@@ -1,6 +1,5 @@
 /// <reference types="@cloudflare/workers-types" />
 import {z} from 'zod';
-import {freeGlmId} from '../../src/site/automation.ts';
 
 export type Model = {
   id:string; label:string; provider:string; task:string; vision:boolean; contextTokens?:number; outputTokens:number;
@@ -114,12 +113,6 @@ export async function inventory(env:CatalogEnv,fetcher:typeof fetch=fetch):Promi
   });
   // Provider-native, operator-configured Chat Completions with a default BYOK credential in Gateway.
   for(const id of allowed){
-    if(id===freeGlmId){
-      models.push({id,provider:'openrouter',label:'GLM-5.3 Free',task:'Essai gratuit · texte et code · quota OpenRouter',vision:false,
-        contextTokens:1048576,outputTokens:16384,transport:'byok',toolSupport:'declared',
-        unavailableReason:typeof ai.gateway==='function'?undefined:'Passerelle fournisseur indisponible.'});
-      continue;
-    }
     if(!/^(?:mistral|openrouter)\/[a-z0-9][a-z0-9_.:+-]*(?:\/[a-z0-9][a-z0-9_.:+-]*)?$/i.test(id)||id.length>220)continue;
     models.push({id,provider:id.split('/')[0],label:id.slice(id.indexOf('/')+1,140),task:'Chat · clé fournisseur',vision:false,outputTokens:8192,transport:'byok',toolSupport:'unverified',
       unavailableReason:typeof ai.gateway==='function'?undefined:'Passerelle fournisseur indisponible.'});

@@ -405,43 +405,6 @@ test('création mobile en une consigne, sans nom ni réglage technique',async({p
   expect((await post).postDataJSON()).toEqual({name:expect.stringMatching(/^Mon site \d+$/),model:'openai/gpt-6.2-sol',agent:'hws-web-architect',prompt,kind:'automation',requestId:expect.any(String)});
 });
 
-test('GLM Free : une clé bloquée et une saturation affichent des indications distinctes sans renvoi',async({page})=>{
-  const project=await createTestProject(page.request,'Site test GLM','blank');
-  const model='openrouter/z-ai/glm-5.3:free';
-  const caps={runtime:'Test',models:[{id:model,label:'GLM-5.3 Free',provider:'openrouter'}],canCreate:true,tools:[]};
-  const state={model,state:'paused',pauseReason:'key_limit',canRetry:true,steps:[],permissions:[],turn:1,revision:0};
-  let posts=0;
-  await page.route(`**${project.api}/automation**`,route=>{
-    if(route.request().method()!=='GET'){posts++;return route.abort();}
-    return route.fulfill({json:route.request().url().endsWith('capabilities')?caps:state});
-  });
-  await page.goto(project.editor);
-  const pause=page.getByRole('region',{name:'Suite de la session'});
-  await expect(pause).toContainText('la clé du Studio a atteint son plafond');
-  state.pauseReason='free_rate';await page.reload();
-  await expect(pause).toContainText('Le service gratuit limite les demandes');
-  await expect(pause).not.toContainText('crédit');
-  expect(posts).toBe(0);
-});
-
-test('GLM Free : choix explicite, profil Build et envoi sur la variante gratuite',async({page})=>{
-  const model='openrouter/z-ai/glm-5.3:free';
-  const models=[{id:'openai/gpt-6.2-sol',provider:'openai',label:'Sol'},{id:model,provider:'openrouter',label:'GLM-5.3 Free'}];
-  await page.route('**/api/automation',route=>route.fulfill({json:{mode:'automation',capabilities:{runtime:'Recette',catalogStatus:'complete',canCreate:true,generationMode:'provider',agents:['build','plan','hws-web-architect'],models,tools:[]}}}));
-  await page.route('**/api/projects',route=>route.request().method()==='POST'?route.fulfill({status:422,json:{error:'Recette'}}):route.continue());
-  await page.goto('/');await page.getByRole('button',{name:'Refuser l’optionnel'}).click();
-  await page.getByRole('button',{name:'Créer un site',exact:true}).click();
-  const form=page.getByRole('dialog',{name:'Créer un site'});
-  await form.getByRole('button',{name:/Personnaliser le nom.*Sol/}).click();
-  await form.getByRole('button',{name:'Modèle IA',exact:true}).click();
-  await page.getByRole('button',{name:'GLM-5.3 Free',exact:true}).click();
-  await expect(form.getByText(/sans passage à un modèle payant/)).toBeVisible();
-  await form.getByLabel('Décrivez votre site').fill(prompt);
-  const post=page.waitForRequest(r=>r.method()==='POST'&&new URL(r.url()).pathname==='/api/projects');
-  await form.getByRole('button',{name:'Démarrer l’agent'}).click();
-  expect((await post).postDataJSON()).toMatchObject({model,agent:'build',prompt});
-});
-
 test('le profil de création est distinct du modèle et ne livre aucun guide dans le navigateur',async({page})=>{
   const data={mode:'automation',capabilities:{runtime:'Recette',canCreate:true,generationMode:'provider',agents:['build','plan','hws-web-architect'],models:[{id:'fixture/native-stack',label:'Modèle de recette',provider:'Test'}],tools:[]}};
   await page.route('**/api/automation',route=>route.fulfill({json:data}));

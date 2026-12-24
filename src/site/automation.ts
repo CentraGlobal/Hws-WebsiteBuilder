@@ -4,7 +4,6 @@ const text = (max: number) => z.string().min(1).max(max);
 export const automationModelId = z.string().min(3).max(220).regex(/^[a-zA-Z0-9_.@:-]+\/[a-zA-Z0-9_./@:+-]+$/);
 const prompt = z.string().max(24_000).refine(value => !!value.trim(), 'Écrivez une consigne pour l’agent.');
 export const agentIds=['build','plan','hws-web-architect'] as const;
-export const freeGlmId='openrouter/z-ai/glm-5.3:free';
 export type AgentId=typeof agentIds[number];
 export const automationPrompt = z.strictObject({ requestId: z.uuid(), model: automationModelId, prompt, agent:z.enum(agentIds).optional(),expectedTurn:z.int().nonnegative().optional() });
 export const automationProject = automationPrompt.extend({ kind: z.literal('automation'), name: z.string().trim().min(1).max(48) });
@@ -75,7 +74,8 @@ export const automationSnapshot = z.object({
   repository:z.enum(['blocked','synced','pending','retrying']).optional(),
   calls:z.number().int().nonnegative().optional(),
   inference:z.object({seconds:z.int().nonnegative(),receiving:z.boolean()}).optional(),
-  pauseReason:z.enum(['access','stalled','quota','provider','timeout','first_response_timeout','stream_idle','upstream_timeout','runner_timeout','stream_interrupted','runner_interrupted','catalog_timeout','key_limit','credit_limit','workspace_limit','free_rate','free_billing']).optional(),
+  // Older drafts can carry a retired provider's reason. Keep their paused state readable.
+  pauseReason:z.enum(['access','stalled','quota','provider','timeout','first_response_timeout','stream_idle','upstream_timeout','runner_timeout','stream_interrupted','runner_interrupted','catalog_timeout']).optional().catch(undefined),
   agent:z.enum(agentIds).optional(),
   revision:z.number().int().nonnegative().optional(), selected:z.uuid().optional(),versions:z.array(artifactVersion).max(6).optional(),
   build:z.object({phase:z.enum(['building','checking','ready','failed']),detail:text(240),revision:z.number()}).optional(),

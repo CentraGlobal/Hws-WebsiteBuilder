@@ -2,10 +2,9 @@ import {DurableObject,WorkerEntrypoint} from 'cloudflare:workers';
 import {Buffer} from 'node:buffer';
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
-import {abortDecision,automationPrompt,automationSnapshot,conversationCursor,freeGlmId,retryCompilation,retryInference,sourceChange,workspacePath} from '../../src/site/automation.ts';
+import {abortDecision,automationPrompt,automationSnapshot,conversationCursor,retryCompilation,retryInference,sourceChange,workspacePath} from '../../src/site/automation.ts';
 import {json,readJson,HttpError} from '../../src/edge/http.ts';
 import {inferenceResponse} from '../inference.ts';
-import {checkFreeGlm} from './ai.ts';
 import {requestStep} from '../chat-transport.ts';
 import {fitContext,interruption} from '../agent-session.mjs';
 import {contextPolicy,limitedList} from '../context-policy.mjs';
@@ -101,7 +100,6 @@ export class StudioAgent extends WorkerEntrypoint {
     if(url.origin!=='https://hws-agent.internal'||req.headers.has('Origin')||!scope||!/^[a-f0-9]{64}$/.test(scope))return json({},403);
     try {
       if(url.pathname==='/v1/capabilities'&&req.method==='GET')return json(await capabilities(this.env));
-      if(url.pathname==='/v1/glm-check'&&req.method==='POST')return json(await checkFreeGlm(this.env));
       const id=url.pathname.match(/^\/v1\/workspaces\/([0-9a-f-]{36})(?:\/|$)/)?.[1];
       if(!z.uuid().safeParse(id).success)return json({},404);
       return await this.env.SITES.getByName(`${scope}:${id}`).fetch(req);
@@ -217,7 +215,6 @@ export class CloudProject extends DurableObject {
       if(!await this.allowed(next))fail(403);
       const catalog=await this.catalog(),selected=catalog.models.find(m=>m.id===(item.model??s?.model));
       const agent=item.agent??s?.agent??'build';
-      if(selected?.id===freeGlmId&&agent==='hws-web-architect')fail(422);
       if(catalog.canStart===false||!selected||selected.unavailableReason||!catalog.agents.includes(agent))fail(422);
       if(agent==='hws-web-architect'){
         next.guideVersion??=this.env.HWS_PROFILE_VERSION;
@@ -320,7 +317,6 @@ export class CloudProject extends DurableObject {
       await this.ctx.storage.setAlarm(Date.now()+12*60000);guard();s.state='running';persist();
       if(!await this.allowed(s))fail(403);guard();
       if(job.type==='build'){await build(job.directory);guard();this.finish(s,'idle');return;}
-      if(s.model===freeGlmId&&s.agent==='hws-web-architect')fail(403);
       const docs=s.agent==='hws-web-architect'?await this.profile(s.guideVersion):undefined;guard();
       const check=visibleOutputAllowed(docs),briefs=this.store.briefs;
       const menu=available(s.agent,this.env.REFERENCE_BROWSER);
@@ -512,15 +508,10 @@ export class CloudProject extends DurableObject {
       await this.ctx.storage.setAlarm(Date.now()+1);
     }catch(error){
       if(signal.aborted)return;
-      if(job?.type==='generate'&&s.model===freeGlmId&&['key_limit','credit_limit','workspace_limit'].includes(error.reason)){
-        s.canRetry=true;s.pauseReason=error.reason;this.finish(s,'paused');
-      }else if(error.status===403){s.pauseReason='access';this.finish(s,'paused');}
+      if(error.status===403){s.pauseReason='access';this.finish(s,'paused');}
       else if(job?.type==='generate'){
         s.canRetry=true;
-        if(s.model===freeGlmId&&(error.reason==='throttle'||error.status===429&&error.reason!=='quota')){
-          s.pauseReason='free_rate';this.finish(s,'paused');
-        }else if(s.model===freeGlmId&&error.status===402){s.pauseReason='free_billing';this.finish(s,'paused');}
-        else if(error.reason==='quota'||error.status===402){s.pauseReason='quota';this.finish(s,'paused');}
+        if(error.reason==='quota'||error.status===402){s.pauseReason='quota';this.finish(s,'paused');}
         else this.finish(s,'failed',interruption(error,'inference',s.calls));
       }else this.finish(s,'failed','Échec de la compilation privée.');
     }finally{if(this.controller===controller)this.controller=undefined;}

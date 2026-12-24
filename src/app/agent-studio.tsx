@@ -7,7 +7,7 @@ import { ApiError, automationApi, projectApi, projectsApi, draftScope } from './
 import { HistoricalConversations } from './historical-conversations';
 import {AgentReleases} from './agent-releases';
 import {AgentPicker} from './agent-picker';
-import {freeGlmId,type AgentId} from '../site/automation';
+import type {AgentId} from '../site/automation';
 import {Dialog} from './components';
 import { AppearanceControl } from './appearance';
 import { agentCatalog, ModelPicker } from './model-picker';
@@ -38,11 +38,6 @@ function progressText(site:Snapshot){
 const toolLabel = { pending: 'En attente', running: 'En cours', completed: 'Terminé', error: 'Échec' } as const;
 const reviewLabel={verified:'Revue effectuée par le modèle',fix:'Corrections identifiées',missing_input:'Informations à compléter',incomplete:'Revue incomplète · résultat non validé'};
 const pauseText={
-  key_limit:'OpenRouter bloque la création car la clé du Studio a atteint son plafond. L’administrateur doit vérifier cette limite avant de réessayer.',
-  credit_limit:'OpenRouter a refusé la demande pour une limite de crédit du compte. Contactez l’administrateur du Studio.',
-  workspace_limit:'Le budget de l’espace OpenRouter bloque cette demande. Contactez l’administrateur du Studio.',
-  free_rate:'Le service gratuit limite les demandes pour le moment. Attendez avant de cliquer sur Réessayer. Votre demande est enregistrée.',
-  free_billing:'La demande gratuite a été refusée pour une limite de crédit. L’administrateur doit vérifier la connexion à OpenRouter.',
   quota:'Une limite du service de création a été atteinte. Réessayez plus tard ou contactez l’assistance.',
   access:'Le projet ou l’abonnement n’est plus actif.',
   stalled:'La modification n’a pas abouti. Indiquez ce que vous souhaitez changer en priorité.',
@@ -81,7 +76,6 @@ export default function AgentStudio({ projectId, name, historical = false, previ
   const [dirty,setDirty]=useState(false);
   const [restore,setRestore]=useState<number>();
   const [showTools,setShowTools]=useState(false);
-  const [glmCheck,setGlmCheck]=useState('');
   const [deliveryKey,setDeliveryKey]=useState(0);
   const [model, setModel] = useState('');
   const [agentChoice,chooseAgent]=useState<AgentId>();
@@ -162,11 +156,11 @@ export default function AgentStudio({ projectId, name, historical = false, previ
   }, [api, connected, refresh, visible]);
 
   const chosen = model || snapshot?.model || '';
-  const requestedAgent=agentChoice??snapshot?.agent??'build';
-  const agent=chosen===freeGlmId&&requestedAgent==='hws-web-architect'?'build':requestedAgent;
+  const agent=agentChoice??snapshot?.agent??'build';
   const agentReady=capabilities?.agents?.includes(agent)??agent==='build';
   const catalog=useMemo(()=>capabilities?agentCatalog(capabilities,true):undefined,[capabilities]);
   const modelReady=!capabilities?.catalogOnly&&!!catalog?.models.some(m=>m.id===chosen&&m.available);
+  const retired=!!snapshot&&!!catalog&&chosen===snapshot.model&&!catalog.models.some(m=>m.id===chosen);
   const canSend = agentReady && modelReady && (connected || starting) && !active && !busy && !locked && !catalogError && !!prompt.trim();
   function editPrompt(value: string) {
     setPrompt(value);
@@ -231,6 +225,7 @@ export default function AgentStudio({ projectId, name, historical = false, previ
   const advanced=compact||showTools;
   const showChoices=advanced||starting||agent==='plan'||!!capabilities&&(!modelReady||!agentReady);
   const composer = <form className="agent-workbench-compose" aria-label="Demander une modification" onSubmit={send}>
+    {retired&&!locked&&<p role="status">Le modèle précédent n’est plus disponible. Votre brouillon est conservé. Choisissez un autre modèle pour continuer.</p>}
     {!agentReady && capabilities && <p role="alert">Agent indisponible. Choisissez un autre profil.</p>}
     {agent==='plan'&&<p className="small muted">Conseils uniquement. Pour modifier le site, choisissez Build ou HWS Web Architect.</p>}
     {locked&&<p className="small muted">Vous pouvez consulter le site. Seuls les éditeurs peuvent le modifier.</p>}
@@ -256,19 +251,10 @@ export default function AgentStudio({ projectId, name, historical = false, previ
       }}/>
       <button className={showChoices?'icon-button attach-images':'button quiet photo-action'} type="button" aria-label="Importer des images" title="Joindre des images · JPEG, PNG ou WebP · 4 Mo par fichier" disabled={busy||locked||active||!!syncError} onClick={()=>uploadInput.current?.click()}><Paperclip size={19}/>{!showChoices&&'Ajouter des photos'}</button>
     </>}
-    {showChoices&&<><AgentPicker available={chosen===freeGlmId?capabilities?.agents?.filter(a=>a!=='hws-web-architect'):capabilities?.agents} value={agent} change={chooseAgent} disabled={busy||locked||active||!!syncError}/>
+    {showChoices&&<><AgentPicker available={capabilities?.agents} value={agent} change={chooseAgent} disabled={busy||locked||active||!!syncError}/>
     {connected || starting ? <ModelPicker catalog={catalog} value={chosen} onChange={setModel} disabled={busy || locked || active || !!catalogError} placeholder="Modèle IA"/>
       : <span className="small muted">Hors connexion</span>}</>}
       <button type="submit" aria-label="Envoyer" title="Envoyer (⌘ ou Ctrl + Entrée)" className="send-prompt" disabled={!canSend}><ArrowUp size={20}/></button></div>
-    {chosen===freeGlmId&&<p className="small muted">GLM-5.3 Free · Texte et code via OpenRouter. Essai limité, sans relais payant.</p>}
-    {chosen===freeGlmId&&showTools&&canDeploy&&modelReady&&connected&&!locked&&<>
-      <button type="button" className="button quiet" disabled={busy||active} onClick={()=>void execute(async()=>{
-        setGlmCheck('');
-        const result=await api.checkGlm();
-        setGlmCheck(result.verified?'GLM a généré le titre de test.':result.status===200?'GLM a répondu sans le titre attendu.':`Test de connexion refusé ou indisponible (${result.status}).`);
-      })}>Tester GLM sans envoyer le projet</button>
-      {glmCheck&&<p className="small" role="status">{glmCheck}</p>}
-    </>}
     {catalogError && <p className="small muted">Catalogue du projet : {catalogError}</p>}
     {capabilities?.catalogOnly&&<p className="small muted">Cloudflare : génération désactivée en préproduction.</p>}
   </form>;
@@ -320,7 +306,7 @@ export default function AgentStudio({ projectId, name, historical = false, previ
             {snapshot.steps.filter(step=>advanced||step.type==='message').map(step => step.type === 'message' ? <li key={step.id} className="agent-message" data-speaker={step.speaker}><strong>{step.speaker === 'user' ? 'Vous' : 'Assistant'}</strong><p>{step.text}</p></li>
               : <li key={step.id} className="agent-tool-event"><Terminal size={16}/><strong>{step.tool}</strong><span>{toolLabel[step.state]}</span>{step.title && <p>{step.title}</p>}</li>)}
           </ol>}
-          {(snapshot.state==='paused'||snapshot.canRetry)&&chosen===snapshot.model&&<section className="agent-pause" aria-label="Suite de la session">
+          {!retired&&(snapshot.state==='paused'||snapshot.canRetry)&&chosen===snapshot.model&&<section className="agent-pause" aria-label="Suite de la session">
             <Info size={16} aria-hidden="true"/><p role="status">{snapshot.pauseReason?pauseText[snapshot.pauseReason]:snapshot.canRetry?'Le modèle n’a pas pu terminer la demande.':'La génération a été suspendue.'}</p>
             {snapshot.canRetry&&<button type="button" title="Relancer la dernière demande avec le modèle et le profil d’origine" disabled={!modelReady||!!syncError||busy||locked||retriedTurn===snapshot.turn||dirty} onClick={retryLast}><RotateCcw size={15}/>Réessayer</button>}
           </section>}

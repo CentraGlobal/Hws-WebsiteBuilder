@@ -1,5 +1,11 @@
 # Vérifications — HWS Studio
 
+## Recette de modification en préproduction
+
+`npm run check:staging` vérifie Access puis ouvre Chromium sans profil enregistré. Se connecter et ouvrir un projet fictif de recette au repos dans le même onglet. L’opérateur choisit le modèle et envoie la consigne unique indiquée dans le terminal (modification réelle du brouillon, facturable selon modèle). Le script n’envoie aucune consigne. Si l’accès de l’aperçu demande une deuxième connexion, la réaliser dans ce même contexte navigateur. Aucun identifiant, contenu du projet ou lien temporaire ne doit figurer dans le compte rendu.
+
+Une CI verte, un catalogue disponible ou une route de diagnostic en HTTP 200 ne valent pas validation du parcours. Noter le modèle, la révision Cloudflare et le résultat de la recette. Un blocage, une version précédente ou un test non exécuté restent **non validés**. Tester séparément la création initiale, les interactions, les médias, le suivi des consignes, la reprise et l’isolation entre comptes. Le contrôle de la logique seule est `node --test scripts/check-staging-journey.test.mjs`.
+
 ## Phase 3 — première session réelle, 23 décembre 2026
 
 - [Révision 4b5107d](https://github.com/CentraGlobal/Hws-WebsiteBuilder/commit/4b5107d53d2e17412b51c680e95cc916a202d048) : quatre Workers Builds réussis ; [Verify builder](https://github.com/CentraGlobal/Hws-WebsiteBuilder/actions/runs/51322065091) réussi après relance. Versions actives au contrôle : Studio `22dedeb3`, identité `63b55a90`, rendu `882b0eeb`, moteur `11621363`.
