@@ -35,14 +35,19 @@ export async function runContainer(vm:NonNullable<DurableObjectState['container'
   finally{deadline.removeEventListener('abort',abort);await stop();}
 }
 
-export async function isolatedTask(namespace:DurableObjectNamespace,input:object){
+export async function isolatedTask(namespace:DurableObjectNamespace,input:object,signalFromCaller?:AbortSignal){
   const body=JSON.stringify(input),signal=AbortSignal.timeout(160000);
-  for(const slot of ['kit-0','kit-1']){
-    const result=await namespace.getByName(slot).fetch('https://job.internal/',{method:'POST',body,signal});
-    // Only try another slot on an explicit pre-launch refusal, never after a lost response.
-    if(result.status===429)continue;
-    if(!result.ok)throw Error('Isolated task failed');
-    return result.json();
+  const deadline=signalFromCaller?AbortSignal.any([signalFromCaller,signal]):signal;
+  for(const wait of signalFromCaller?[0,1500,4000,8000]:[0]){
+    if(wait)await new Promise(resolve=>setTimeout(resolve,wait));
+    for(const slot of ['kit-0','kit-1']){
+      deadline.throwIfAborted();
+      const result=await namespace.getByName(slot).fetch('https://job.internal/',{method:'POST',body,signal:deadline});
+      // Both busy: wait without repeating inference. A lost response is never retried.
+      if(result.status===429){await result.body?.cancel();continue;}
+      if(!result.ok)throw Error('Isolated task failed');
+      return result.json();
+    }
   }
-  throw Error('Build capacity reached');
+  throw Object.assign(Error('Build capacity reached'),{reason:'capacity'});
 }

@@ -1,0 +1,9 @@
+{
+  "name":"hws-site-builder-directory-test",
+  "main":"./staging-test.mjs",
+  "compatibility_date":"2026-05-01",
+  "compatibility_flags":["nodejs_compat","fetch_redirect_error"],
+  "workers_dev":false,"preview_urls":false,
+  "durable_objects":{"bindings":[{"name":"PROJECT_DIRECTORIES","class_name":"ProjectDirectory"}]},
+  "migrations":[{"tag":"v1","new_sqlite_classes":["ProjectDirectory"]}]
+}

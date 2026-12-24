@@ -16,12 +16,13 @@ export type WorkspaceState = Draft & { sitePath: string; publication: Publicatio
 export class ApiError extends Error { constructor(public status: number, message: string) { super(message); } }
 
 let contextId:string|undefined;
+export const studioBase=typeof location!=='undefined'&&location.pathname.startsWith('/recette/')?'/recette':'';
 export const bindContext=(id?:string)=>{contextId=id;};
 export const draftScope=()=>contextId?`${contextId}:`:'';
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const headers=new Headers(init?.headers);
   if(contextId&&init?.method)headers.set('X-HWS-Context',contextId);
-  const result = await fetch(`/api/${path}`, {...init,headers});
+  const result = await fetch(`${studioBase}/api/${path}`, {...init,headers});
   if (!result.ok) {
     if(contextId&&result.status===401)window.dispatchEvent(new Event('hws-session-expired'));
     const data = await result.json().catch(() => ({})) as { error?: string };
@@ -94,12 +95,12 @@ export function automationApi(id: string) {
   return {
     snapshot: (signal?: AbortSignal) => call<AutomationSnapshot & { name: string }>(root, { signal }),
     hosting: (signal?: AbortSignal) => call<HostingStatus>(`${root}/hosting`,{signal}),
-    proof:(rid:string,width:390|1440)=>`/api/${root}/proofs/${rid}/${width}`,
+    proof:(rid:string,width:390|1440)=>`${studioBase}/api/${root}/proofs/${rid}/${width}`,
     changeHosting: (input:PublicationDecision) => call<HostingStatus>(`${root}/hosting`,payload('POST',input)),
     capabilities: (signal?: AbortSignal) => call<RuntimeCapabilities>(`${root}/capabilities`, { signal }),
     tree: (path: string, signal?: AbortSignal) => call<AutomationTree>(`${root}/tree?${new URLSearchParams({ path })}`, { signal }),
     file: (path: string, signal?: AbortSignal) => call<AutomationFile>(`${root}/file?${new URLSearchParams({ path })}`, { signal }),
-    image:(path:string)=>`/api/${root}/image?${new URLSearchParams({path})}`,
+    image:(path:string)=>`${studioBase}/api/${root}/image?${new URLSearchParams({path})}`,
     uploadImage:(path:string,file:File)=>call<{accepted:true}>(`${root}/image?${new URLSearchParams({path})}`,{method:'POST',body:file}),
     send: (input: AutomationPrompt) => call<{ accepted: true }>(`${root}/prompts`, payload('POST', input)),
     retry:(input:{requestId:string;expectedTurn:number;revision:number})=>call<{accepted:true}>(`${root}/retry`,payload('POST',input)),

@@ -1,6 +1,6 @@
 // Anonymous checks only. Never follow login redirects or print their query strings.
 const hosts={
-  staging:['/','/api/account','/api/projects'],
+  staging:['/','/api/account','/api/projects','/recette/','/recette/api/projects'],
   preview:['/','/__hws_preview/invalid/'],
 };
 for(const [service,paths] of Object.entries(hosts)){

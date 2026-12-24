@@ -3,7 +3,7 @@ import {AgentDeploy} from './agent-deploy';
 import {Undo2,Code2,ChevronRight,Paperclip,RotateCcw,Info,MessageCircle,SlidersHorizontal} from 'lucide-react';
 import { ArrowLeft, ArrowUp, ArrowUpRight, Braces, Eye, FileText, Folder, History, RefreshCw, Sparkles, Square, Terminal } from 'lucide-react';
 import type { AutomationFile, AutomationTree, RuntimeCapabilities } from '../site/automation';
-import { ApiError, automationApi, projectApi, projectsApi, draftScope } from './api';
+import { ApiError, automationApi, projectApi, projectsApi, draftScope, studioBase } from './api';
 import { HistoricalConversations } from './historical-conversations';
 import {AgentReleases} from './agent-releases';
 import {AgentPicker} from './agent-picker';
@@ -22,11 +22,14 @@ const runLabel = { idle: 'Disponible', queued: 'Demande reçue', running: 'Trava
 function progressText(site:Snapshot){
   if(site.state!=='running'&&site.state!=='queued')return runLabel[site.state];
   if(site.permissions.length)return 'Votre accord est nécessaire';
+  if(site.retryAt)return `Service occupé · reprise automatique à ${new Date(site.retryAt).toLocaleTimeString('fr-FR')}`;
   if(site.agent==='plan')return 'Analyse de votre demande…';
   if(site.build?.phase==='checking')return 'Vérification sur téléphone et ordinateur…';
   if(site.build?.phase==='building')return 'Préparation de votre aperçu…';
   const last=site.steps.at(-1);
   if(last?.type==='tool'){
+    if(last.tool==='prepare_work')return 'Préparation de votre demande…';
+    if(last.tool==='apply_changes')return 'Mise à jour de votre site…';
     if(last.state==='error')return 'Une difficulté a été détectée…';
     if(['browse_web','webfetch','inspect_design','capture_reference'].includes(last.tool))return 'Consultation de vos références…';
     if(['import_media','search_images','import_image','list_media'].includes(last.tool))return 'Préparation des photos et des médias…';
@@ -38,6 +41,9 @@ function progressText(site:Snapshot){
 const toolLabel = { pending: 'En attente', running: 'En cours', completed: 'Terminé', error: 'Échec' } as const;
 const reviewLabel={verified:'Revue effectuée par le modèle',fix:'Corrections identifiées',missing_input:'Informations à compléter',incomplete:'Revue incomplète · résultat non validé'};
 const pauseText={
+  capacity:'Les espaces de travail sont occupés. Votre brouillon est conservé. Réessayez dans quelques instants.',
+  review:'Les vérifications ne sont pas terminées. Votre brouillon est conservé. Vous pouvez reprendre la même demande.',
+  missing_input:'Une information manque pour continuer. Répondez à l’assistant dans la discussion.',
   quota:'Une limite du service de création a été atteinte. Réessayez plus tard ou contactez l’assistance.',
   access:'Le projet ou l’abonnement n’est plus actif.',
   stalled:'La modification n’a pas abouti. Indiquez ce que vous souhaitez changer en priorité.',
@@ -117,6 +123,7 @@ export default function AgentStudio({ projectId, name, historical = false, previ
           const status=JSON.stringify([next.state,next.calls,next.revision,next.steps.at(-1)?.id,next.build]);
           interval=status===progress?Math.min(4800,interval*2):1200;
           progress=status;delay=interval+Math.floor(Math.random()*300);
+          if(next.retryAt)delay=Math.max(1200,Math.min(10000,next.retryAt-Date.now()+300));
         } else progress='';
       } catch (error) { if (!controller.signal.aborted) {
         if ((historical || compact) && !loaded && error instanceof ApiError && error.status===404) {
@@ -161,7 +168,7 @@ export default function AgentStudio({ projectId, name, historical = false, previ
   const catalog=useMemo(()=>capabilities?agentCatalog(capabilities,true):undefined,[capabilities]);
   const modelReady=!capabilities?.catalogOnly&&!!catalog?.models.some(m=>m.id===chosen&&m.available);
   const retired=!!snapshot&&!!catalog&&chosen===snapshot.model&&!catalog.models.some(m=>m.id===chosen);
-  const canSend = agentReady && modelReady && (connected || starting) && !active && !busy && !locked && !catalogError && !!prompt.trim();
+  const canSend = agentReady && modelReady && (connected || starting) && !active && !busy && !locked && !dirty && !catalogError && !!prompt.trim();
   function editPrompt(value: string) {
     setPrompt(value);
     try {sessionStorage.setItem(draftKey,value);} catch { /* keep in memory */ }
@@ -229,6 +236,7 @@ export default function AgentStudio({ projectId, name, historical = false, previ
     {!agentReady && capabilities && <p role="alert">Agent indisponible. Choisissez un autre profil.</p>}
     {agent==='plan'&&<p className="small muted">Conseils uniquement. Pour modifier le site, choisissez Build ou HWS Web Architect.</p>}
     {locked&&<p className="small muted">Vous pouvez consulter le site. Seuls les éditeurs peuvent le modifier.</p>}
+    {dirty&&<p className="small muted">Enregistrez vos modifications dans Fichiers avant d’envoyer une nouvelle demande.</p>}
     {uploadStatus&&<p className="small" role="status">{uploadStatus}</p>}
     <textarea aria-label="Votre consigne" ref={promptInput} rows={2} maxLength={24000} value={prompt} disabled={busy || locked} onChange={event => editPrompt(event.target.value)} placeholder={agent==='plan'?'Que souhaitez-vous analyser ?':'Que souhaitez-vous modifier ?'} onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key==='Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }}/>
     <div className="agent-toolbar" data-agent={showChoices?agent:undefined}>
@@ -277,6 +285,7 @@ export default function AgentStudio({ projectId, name, historical = false, previ
         {(active||showTools)&&<div className="agent-workbench-status"><span className="status-chip" data-tone={syncError || snapshot.state === 'failed' ? 'warning' : active ? 'info' : 'neutral'} role="status"><i/>{syncError ? 'Connexion interrompue' : progressText(snapshot)}</span>
           {showTools&&<span className="muted">{capabilities?.runtime ?? 'Service d’agents'} {capabilities?.version ?? ''}</span>}{active && !syncError && <button type="button" className="button secondary" disabled={busy || locked} onClick={() => void execute(() => api.abort(snapshot.runId))}><Square size={15}/> Arrêter</button>}</div>}
         {showTools&&snapshot.calls!==undefined&&<p className="small muted">{active?'Génération':'Dernière génération'} · {snapshot.calls} réponse{snapshot.calls>1?'s':''} du modèle</p>}
+        {snapshot.progress&&active&&<p className="small muted">{snapshot.progress.verified} / {snapshot.progress.total} points vérifiés · Vous pouvez fermer cette fenêtre.</p>}
         {active&&!syncError&&snapshot.inference&&snapshot.inference.seconds>=5&&<p className="small muted">{snapshot.inference.receiving?'Réception de la réponse':'En attente du modèle'} · {snapshot.inference.seconds} s</p>}
         {snapshot.error && (!snapshot.canRetry||showTools)&&<p className="inline-error" role="alert">{snapshot.error==='Réponse non conforme à la confidentialité du projet.'
           ? 'Cette tentative a été interrompue par l’ancien contrôle. La cause exacte n’a pas été enregistrée. Aucun renvoi automatique.' : snapshot.error}</p>}
@@ -346,8 +355,8 @@ export default function AgentStudio({ projectId, name, historical = false, previ
     {content}
   </section>;
   return <div className="dashboard-shell agent-workbench">
-    <header className="agent-workbench-head"><a className="icon-button" href="/" aria-label="Retour aux projets"><ArrowLeft size={19}/></a><Brand/>
-      <div className="agent-workbench-title"><small>Mes sites / Studio</small><h1>{snapshot?.name ?? name ?? 'Mon site'}</h1></div>
+    <header className="agent-workbench-head"><a className="icon-button" href={studioBase+'/'} aria-label="Retour aux projets"><ArrowLeft size={19}/></a><Brand/>
+      <div className="agent-workbench-title"><small>{studioBase?'Recette privée':'Mes sites / Studio'}</small><h1>{snapshot?.name ?? name ?? 'Mon site'}</h1></div>
       {navigation}<AppearanceControl/>
       <button type="button" className="icon-button" aria-label="Vérifier la connexion du service d’agents" onClick={refreshConnection}><RefreshCw size={17}/></button>
       {canDeploy?<AgentDeploy api={api} snapshot={snapshot} disabled={locked||!connected||busy||active||dirty} refresh={()=>setDeliveryKey(n=>n+1)}/>:<span className="small muted">{locked?'Lecture seule':'Édition'}</span>}

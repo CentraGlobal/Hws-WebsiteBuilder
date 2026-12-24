@@ -140,6 +140,36 @@ test('génération longue : relance uniquement au clic, sans transmettre le brou
   } finally {await context.close();}
 });
 
+test('Une revue suspendue propose la reprise, une question demande une réponse sans renvoi automatique',async({page})=>{
+  const project=await createTestProject(page.request,'Suivi de recette','blank');
+  const model='fixture/native-stack';
+  const capabilities={runtime:'Recette',models:[{id:model,label:'Test',provider:'Test'}],canCreate:true,tools:[]};
+  let posts=0;
+  await page.route(`**${project.api}/automation**`,route=>{
+    const request=route.request();
+    if(request.method()!=='GET'){
+      expect(request.url()).toMatch(/\/automation\/retry$/);
+      expect(request.postDataJSON()).toEqual({requestId:expect.any(String),expectedTurn:3,revision:5});
+      posts++;return route.fulfill({status:202,json:{accepted:true}});
+    }
+    const snapshot={model,state:'paused',turn:posts?4:3,revision:5,permissions:[],canRetry:!posts,
+      pauseReason:posts?'missing_input':'review',steps:posts?[{type:'message',speaker:'agent',id:'question',text:'Quel est votre numéro de téléphone ?'}]:[]};
+    return route.fulfill({json:request.url().endsWith('/capabilities')?capabilities:snapshot});
+  });
+  await page.setViewportSize({width:390,height:844});
+  await page.goto(project.editor);await page.getByRole('button',{name:'Refuser l’optionnel'}).click();
+  const pause=page.getByRole('region',{name:'Suite de la session'});
+  await expect(pause).toContainText('Les vérifications ne sont pas terminées');
+  expect(posts).toBe(0);
+  await pause.getByRole('button',{name:'Réessayer'}).click();
+  await expect(pause).toContainText('Une information manque');
+  await expect(page.getByText('Quel est votre numéro de téléphone ?')).toBeVisible();
+  await expect(pause.getByRole('button')).toHaveCount(0);
+  await page.getByLabel('Votre consigne').fill('Masque le téléphone pour le moment.');
+  await expect(page.getByRole('button',{name:'Envoyer',exact:true})).toBeEnabled();
+  expect(posts).toBe(1);
+});
+
 test('reprendre une consigne complète ne déclenche aucun envoi et préserve le brouillon',async({page},info)=>{
   const project=await createTestProject(page.request,'Récupération','blank');
   const retryPrompt='Projet fictif\n'+'x'.repeat(21000)+' fin';

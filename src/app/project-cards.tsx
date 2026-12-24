@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Archive, ArrowRight, ArrowUpRight, Eye, Hammer, PanelTop, Pencil, TriangleAlert } from 'lucide-react';
 import type { ProjectCard } from '../site/projects';
 import { isPending } from '../site/publishing';
-import { automationApi,projectsApi } from './api';
+import { automationApi,projectsApi,studioBase } from './api';
 import './project-cards.css';
 
 const date = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -83,7 +83,7 @@ export function SiteCard({ project, manage }: { project: ProjectCard; manage?: (
   const { id, summary, archived } = project;
   if (project.automation) {
     const { name, createdAt, provisioned } = project.automation;
-    const editor = `/editor/${id}`;
+    const editor = `${studioBase}/editor/${id}`;
     return <li className="project-card">
       <div className="project-cover"><div className="project-frame-bar"><span className="project-window" aria-hidden="true"><i/><i/><i/></span><span className="project-preview-label">AI Builder</span></div>
         {!archived&&provisioned?<AgentThumbnail id={id} name={name}/>:<div className="project-placeholder project-thumb"><PanelTop size={26} aria-hidden="true"/><span>{archived?'Projet archivé':'Suivre la création du site'}</span></div>}

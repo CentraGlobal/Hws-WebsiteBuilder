@@ -112,8 +112,8 @@ export async function isolatedKit() {
       const {assets}=await invoke(image,{task:'compile',files,output},signal);
       const bytes=validateAssets(assets);return {assets,bytes};
     },
-    async inspect(assets,options,signal) {
-      const data=await invoke(image,{task:'browser',assets,...journey.parse(options)},signal);
+    async inspect(assets,options,signal,audit) {
+      const data=await invoke(image,{task:'browser',assets,...journey.parse(options),audit},signal);
       return proof.parse(data);
     },
   };

@@ -325,8 +325,12 @@ const availableProjectRoutes = new Set(['/workspace', '/draft', '/publish', '/pu
 
 export class ProjectDirectory extends DurableObject<Env> {
   private stub(id: string) { return this.env.WORKSPACES.getByName(`${this.ctx.id.toString()}:${id}`); }
-  private access() {
+  private access(workspace?:string) {
     const access = status(this.ctx.storage.kv, commerceMode(this.env), Date.now());
+    if(this.env.HWS_STUDIO_ONLY==='1'&&this.env.HWS_RUNTIME==='authenticated'&&workspace?.startsWith('qa_access_')&&
+      this.env.PROJECT_DIRECTORIES.idFromName(`hws:${workspace}`).toString()===this.ctx.id.toString()){
+      return {...access,limit:10,canPublish:false};
+    }
     // The local builder can hold several private drafts without granting publication.
     if (this.env.DEMO_MODE === '1' && this.env.HWS_RUNTIME !== 'authenticated' &&
         this.env.HWS_LOCAL_MULTISITE === '1' && access.status === 'trial') {
@@ -378,7 +382,7 @@ export class ProjectDirectory extends DurableObject<Env> {
     const url = new URL(request.url);
     const kv = this.ctx.storage.kv;
     const now = Date.now();
-    const access = this.ctx.storage.transactionSync(() => this.access());
+    const access = this.ctx.storage.transactionSync(() => this.access(workspace));
     const runtime = liveRuntime(this.env);
     const config = runtime && this.env.HWS_STUDIO_ONLY!=='1' && stripeConfig(this.env);
     const canManage = role === 'owner' && !!workspace;
@@ -417,7 +421,7 @@ export class ProjectDirectory extends DurableObject<Env> {
     throw new HttpError(404, 'Action de facturation introuvable.');
   }
 
-  private async createAutomation(value: unknown) {
+  private async createAutomation(value: unknown,workspace?:string) {
     const { name, kind: _, ...input } = automationProject.parse(value);
     const fingerprint = await requestFingerprint({ name, ...input });
     const kv = this.ctx.storage.kv;
@@ -434,7 +438,7 @@ export class ProjectDirectory extends DurableObject<Env> {
         if (previous.archived) throw new HttpError(423, 'Cet espace de travail est archivé.');
         return { id: previous.id, automation: previous.automation };
       }
-      const access = this.access();
+      const access = this.access(workspace);
       const items = kv.get<DirectoryEntry[]>('projects') ?? [];
       if (!access.canEdit || items.length >= access.limit) throw new HttpError(402, 'La limite de projets est atteinte ou votre accès a expiré.');
       const id = crypto.randomUUID();
@@ -475,7 +479,7 @@ export class ProjectDirectory extends DurableObject<Env> {
     if (url.pathname === '/api/projects') {
       if (request.method === 'POST') {
         const value = await readJson(request);
-        if (value && typeof value === 'object' && 'kind' in value) return this.createAutomation(value);
+        if (value && typeof value === 'object' && 'kind' in value) return this.createAutomation(value,request.headers.get('X-HWS-Trusted-Workspace')??undefined);
         const legacy = testProjects(this.env) && !!value && typeof value === 'object' && 'layout' in value;
         if (!legacy && !this.legacyFixture) throw new HttpError(422, 'Les nouveaux projets utilisent un espace de travail d’agents. Le moteur historique ne crée plus de sites.');
         const input: ProjectInput = legacy ? createProject.parse(value) : createGeneratedProject.parse(value);
@@ -619,6 +623,15 @@ async function stripeWebhook(request: Request, env: Env) {
 
 async function handleEditor(request: Request, url: URL, env: Env, local: boolean): Promise<Response> {
   const staging=!local&&env.HWS_STUDIO_ONLY==='1'?await stagingSession(request,env):null;
+  if(url.pathname.startsWith('/recette/')){
+    if(!staging||!liveRuntime(env))return closed();
+    const path=url.pathname.slice('/recette'.length);
+    if(path==='/'||editorRoute.test(path))return env.ASSETS.fetch(new Request(new URL('/',url),request));
+    if(!path.startsWith('/api/')||path.startsWith('/api/commerce/')||path.startsWith('/api/account/'))return closed();
+    url.pathname=path;request=new Request(url,request);
+    staging.identity.workspaceId='qa_'+staging.identity.workspaceId;
+    staging.identity.contextId=staging.profile.contextId='qa_'+staging.identity.contextId;
+  }
   if(staging){
     request=authorizedRequest(request,staging.identity,true);
     if(url.pathname==='/api/account'&&request.method==='GET')return json({enabled:true,profile:staging.profile});

@@ -4,10 +4,11 @@ import {BuildContainer,isolatedTask} from './kit.ts';
 import {storeMessages} from '../../src/edge/conversations.ts';
 import {Buffer} from 'node:buffer';
 import {resourceReader} from './reference.mjs';
+import {samplePage} from './consent-fixture.mjs';
 const reference='https://hotel.example.org/';
 const model='fixture/cloudflare';
 const call=(name,args)=>({type:'function',id:crypto.randomUUID(),function:{name,arguments:JSON.stringify(args)}});
-const write=(path,content)=>call('write_file',{path,content});
+const write=(path,content)=>call('write_file',{path,content:path==='index.html'?samplePage(content):content});
 
 // Exercise the actual slot and stream code in workerd. Only the VM boundary
 // is substituted: the fixture forwards the fixed job's stdin to local Docker.
@@ -55,13 +56,77 @@ export class TestProject extends CloudProject {
   async search(){return [{src:reference+'paysage.svg',license:'cc0',author:'Fixture',source:reference+'source'}];}
   async allowed(s){return s.scope!=='c'.repeat(64)&&!(s.scope==='d'.repeat(64)&&s.state==='running');}
   async infer({model:selected,messages,tools,captures},signal){
+    const currentPrompt=messages.findLast(m=>m.role==='user')?.content;
+    if(currentPrompt==='Site bilingue avec menu'){
+      const requirements=['Menu','Langues'];
+      if(tools[0]?.function.name==='prepare_work')return {tool_calls:[call('prepare_work',{intent:'change',requirements,routes:['/','/en/'],languages:['fr','en'],compareReference:false})]};
+      const results=messages.filter(m=>m.role==='tool').map(m=>JSON.parse(m.content));
+      const menu=`<style>a{display:inline-flex;align-items:center;padding:0 12px;min-height:48px}</style><button style="height:48px" id="open" onclick="document.querySelector('nav').hidden=false">Menu</button>`;
+      if(!results.length)return {tool_calls:[
+        write('package.json',JSON.stringify({private:true,scripts:{build:'vite build'},dependencies:{vite:this.env.TEST_VITE}})),
+        write('index.html',`<html lang="fr"><title>Maison</title><h1>Maison</h1>${menu}<nav hidden>Visiter</nav><a href="/en/">English</a></html>`),
+        write('public/en/index.html',samplePage(`<html lang="en"><title>House</title><h1>House</h1>${menu}<nav hidden>Visit</nav><a href="/">Français</a></html>`,true)),
+        call('build_project',{directory:'dist'})]};
+      const review=()=>call('review_project',{revision:3,checks:requirements.map(requirement=>({requirement,status:'verified',evidence:'Menu disponible dans les deux langues'}))});
+      if(results.length===4)return {tool_calls:[review()]};
+      if(results.length===5){
+        if(!results[4].error?.includes('browser_session'))throw Error('Missing interaction gate');
+        return {tool_calls:['/','/en/'].flatMap(route=>[390,1440].map(width=>call('browser_session',{route,width,actions:[
+          {action:'click',selector:'#open',value:''},{action:'text',selector:'nav',value:route==='/'?'Visiter':'Visit'}]})))};
+      }
+      if(results.length===9)return {tool_calls:[review()]};
+      if(results.at(-1).decision!=='verified')throw Error('Missing successful review');
+      return {content:'Menu testé en français et en anglais.'};
+    }
+    if(currentPrompt==='Attente temporaire'&&messages.at(-1).role==='tool'){
+      if(!this.store.get('job').rateRetries)throw Object.assign(Error(),{status:429,reason:'throttle',retryAfter:1});
+      if(messages.filter(m=>m.role==='tool').length!==1)throw Error('Unexpected tool replay');
+      return {content:'Analyse reprise.'};
+    }
+    if(currentPrompt==='Attente temporaire')return {tool_calls:[call('list_files',{})]};
+    if(currentPrompt==='Interruption du flux')throw Object.assign(Error(),{status:502,reason:'stream_interrupted'});
+    if(tools.length===1&&tools[0].function.name==='prepare_work'){
+      const label=currentPrompt.startsWith('Référence fictive')?'Titre de la page':currentPrompt.startsWith('Remplacement fictif')?'Photo':
+        currentPrompt==='Correction avec oubli'?'Adresse du jardin':currentPrompt==='Coordonnées manquantes'?'Téléphone':'Titre';
+      return {tool_calls:[call('prepare_work',{intent:currentPrompt==='navigation'?'audit':'change',requirements:[label],routes:['/'],languages:['fr'],compareReference:false})]};
+    }
+    if(currentPrompt==='Travail sans preuve')return {content:'Tout est terminé.'};
+    if(currentPrompt==='Modification sans revue'){
+      if(messages.at(-1).role==='user')return {tool_calls:[call('search_code',{query:'Initial',offset:0})]};
+      const last=JSON.parse(messages.at(-1).content);
+      if(last.matches?.[0]?.path==='index.html')return {tool_calls:[call('apply_changes',{revision:2,changes:[{op:'edit',path:'index.html',find:'Initial',replace:'Candidat'}]}),call('build_project',{directory:'dist'})]};
+      if(!last.rid)throw Error('Expected a candidate release');
+      return {content:'Tout est prêt.'};
+    }
+    if(currentPrompt==='Coordonnées manquantes'){
+      if(messages.at(-1).role==='user')return {tool_calls:[call('review_project',{revision:0,checks:[{requirement:'Téléphone',status:'missing_input',evidence:'Numéro absent du brief'}]})]};
+      return {content:'Quel est votre numéro de téléphone ?'};
+    }
+    if(currentPrompt==='Correction avec oubli'){
+      const prior=messages.filter(m=>m.role==='tool').map(m=>JSON.parse(m.content));
+      const title={requirement:'Titre visible',status:'verified',evidence:'Titre Test'};
+      const correction={requirement:'Adresse du jardin',status:'fix',evidence:'Adresse absente'};
+      if(!prior.length)return {tool_calls:[call('review_project',{revision:2,checks:[correction]})]};
+      if(prior.length===1&&!messages[0].content.includes('Continue the current task'))return {content:'Tout est terminé.'};
+      if(prior.length===1)return {tool_calls:[write('index.html','<html lang="fr"><title>Test</title><h1>Jardin</h1><p>Place des Lys</p></html>'),call('build_project',{directory:'dist'})]};
+      if(prior.length===3)return {tool_calls:[call('review_project',{revision:3,checks:[title]})]};
+      if(prior.length===4){
+        if(!prior[3].error?.includes('prior requirement')||!messages[0].content.includes('Adresse du jardin'))throw Error('Forgot the outstanding check');
+        return {tool_calls:[call('review_project',{revision:3,checks:[title,{...correction,status:'verified',evidence:'Place des Lys'}]})]};
+      }
+      return {content:'Adresse vérifiée.'};
+    }
     if(messages.findLast(m=>m.role==='user')?.content.startsWith('Remplacement fictif')){
       const prior=messages.filter(m=>m.role==='tool').map(m=>JSON.parse(m.content));
       if(prior.length===1)return {tool_calls:[call('build_project',{directory:'dist'})]};
       if(prior.length===2&&prior[1].error?.includes('No substantial'))return {tool_calls:[call('search_images',{subject:'garden'})]};
       if(prior.length===3)return {tool_calls:[call('import_image',{url:prior[2].results[0].src,path:'public/paysage.webp'}),
         write('index.html','<html lang="fr"><title>Hôtel</title><h1>Jardin</h1><div style="height:250px;background:url(/paysage.webp)"></div></html>'),call('build_project',{directory:'dist'})]};
-      if(!prior.at(-1).reports?.every(r=>r.images.backgrounds===1))throw Error('No visible background');
+      if(prior.at(-1).decision!=='verified'){
+        const built=prior.at(-1);
+        if(!built.reports?.every(r=>r.images.backgrounds===1))throw Error('No visible background');
+        return {tool_calls:[call('review_project',{revision:built.revision,checks:[{requirement:'Photo',status:'verified',evidence:'Fond visible aux deux largeurs'}]})]};
+      }
       return {content:'Photo de remplacement.'};
     }
     if(selected==='fixture/routing'){

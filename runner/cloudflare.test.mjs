@@ -13,8 +13,81 @@ import {authorize,destinations,resourceReader,renderReference} from './cloudflar
 import {mediaIssue,searchImages} from './cloudflare/media.mjs';
 import {previewIndex,saveBinary,servePreview} from './cloudflare/versions.mjs';
 import {projectPages} from './cloudflare/reference.mjs';
+import {searchCode,applyChanges} from './cloudflare/edits.mjs';
+import {samplePage} from './cloudflare/consent-fixture.mjs';
+import {retryDelay,parseMission,validateReview,auditChanges} from './cloudflare/mission.mjs';
+import {providerLimit} from './provider-limit.ts';
+
+test('Reprise limitée aux refus explicites, jamais sur quota, résultat incertain ou après deux tentatives',()=>{
+  const refusal={status:429,...providerLimit(429,{},'75')};
+  assert.equal(retryDelay(refusal),75000);
+  assert.equal(retryDelay(refusal,2),undefined);
+  for(const err of [{status:429},{status:429,...providerLimit(429,{message:'Daily request limit exceeded'},'1')},
+    {status:402},{status:503},{...refusal,retryAfter:900},{status:502,reason:'stream_interrupted'}])assert.equal(retryDelay(err),undefined);
+});
+
+test('Revue : refus des oublis, mesures manquantes, preuves d’une autre version et alertes ignorées',()=>{
+  const plan={intent:'change',requirements:['Adresse','Galerie'],routes:['/'],languages:['fr','ar'],compareReference:true};
+  const parse=value=>parseMission({tool_calls:[{function:{name:'prepare_work',arguments:JSON.stringify(value)}}]},()=>true,true);
+  assert.equal(parse({...plan,routes:['//exemple.net']}),undefined);
+  assert.equal(parse({...plan,requirements:['Titre','Titre']}),undefined);
+  const state={selected:'new',version:4,versions:[{rid:'new',revision:4}],build:{phase:'ready',revision:4}};
+  const views=[{path:'/',lang:'fr',width:390,buttons:1,forms:0,images:1,controls:2,warnings:[]}];
+  const job={mission:parse(plan),checklist:plan.requirements.map(requirement=>({requirement})),views,
+    alerts:auditChanges([{...views[0],forms:1}],views)};
+  const args={checks:[{requirement:'Adresse',status:'verified'}]};
+  assert.throws(()=>validateReview(job,state,args),/requirement/);
+  args.checks.push({requirement:'Galerie',status:'verified'});
+  assert.throws(()=>validateReview(job,state,args),/regression/);
+  args.checks.push({requirement:'Layout and regression',status:'verified'});
+  assert.throws(()=>validateReview(job,state,args),/browser_session/);
+  job.journeys=['/:390'];job.comparisons={390:'new',1440:'old'};
+  assert.throws(()=>validateReview(job,state,args),/Compare/);
+  job.comparisons[1440]='new';validateReview(job,state,args);
+});
+
+test('Modifications groupées : références, texte exact, renommage, suppression, remplacement et annulation en cas d’erreur',()=>{
+  const files=new Map([['page.html','<a>Accueil</a>\n<img src="a.webp">'],['a.webp',{hash:'old'}],['new.webp',{hash:'new'}],['menu.js','a a'],['unused.js','']]);
+  const apply=(changes,revision=1)=>applyChanges(files,{changes,revision},1,()=>true);
+  const edit={op:'edit',path:'page.html',find:'a.webp',replace:'b.webp'};
+  assert.equal(searchCode(files,{query:'a.webp',offset:0}).matches[0].line,2);
+  const next=apply([edit,{op:'delete',path:'a.webp'},{op:'move',path:'new.webp',to:'b.webp'},{op:'delete',path:'unused.js'}]);
+  assert.ok(next.get('page.html').includes('b.webp'));assert.equal(next.get('b.webp').hash,'new');assert.ok(!next.has('unused.js'));
+  assert.throws(()=>apply([edit],0));
+  for(const change of [{...edit,find:'a',path:'menu.js'},{op:'move',path:'menu.js',to:'../escape.js'},
+    {op:'move',path:'menu.js',to:'.env'},{op:'delete',path:'missing'},{op:'move',path:'a.webp',to:'new.webp'},
+    {op:'move',path:'a.webp',to:'x.js'},{op:'move',path:'a.webp',to:'menu.js/x.webp'}])assert.throws(()=>apply([edit,change]));
+  assert.ok(files.get('page.html').includes('a.webp'));assert.equal(files.get('a.webp').hash,'old');
+});
 
 const reference='https://hotel.example.org/';
+test('Recette privée : même identité, répertoires et sessions séparés, dix places sans publication',async t=>{
+  const key=randomUUID();
+  const worker=await unstable_dev('runner/cloudflare/staging-test.mjs',{config:'runner/cloudflare/staging-test.jsonc',local:true,ip:'127.0.0.1',port:0,inspectorPort:0,logLevel:'none',envFiles:['/dev/null'],persist:false,
+    vars:{TEST_KEY:key},experimental:{disableExperimentalWarning:true,disableDevRegistry:true,watch:false,showInteractiveDevSession:false}});
+  t.after(()=>worker.stop());
+  const call=(path,body,context='',identity='sample')=>fetch(`http://127.0.0.1:${worker.port}${path}`,{
+    method:body?'POST':'GET',headers:{'x-test':key,'Cf-Access-Jwt-Assertion':identity,Origin:'https://hws-site-builder-staging.validation.workers.dev','X-HWS-Context':context,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const normal='/api/',qa='/recette/api/';
+  const denied=await call(qa+'projects',undefined,'','invalid');
+  assert.equal(denied.status,403,(await denied.text()).slice(0,300));
+  const context=async prefix=>(await (await call(prefix+'account')).json()).profile.contextId;
+  const a=await context(normal),b=await context(qa);assert.notEqual(a,b);
+  const data=()=>({kind:'automation',name:'Recette',model:'fixture/model',prompt:'Test',requestId:randomUUID()});
+  assert.equal((await call(qa+'projects',data(),a)).status,409);
+  assert.equal((await call(normal+'projects',data(),b)).status,409);
+  const first=await call(normal+'projects',data(),a);assert.equal(first.status,201);
+  assert.equal((await call(normal+'projects',data(),a)).status,402);
+  assert.equal((await call(qa+'projects/'+(await first.json()).id+'/kind')).status,404);
+  const summary=await (await call(qa+'commerce')).json();assert.equal(summary.limit,10);assert.equal(summary.canPublish,false);
+  for(let i=0;i<10;i++)assert.equal((await call(qa+'projects',data(),b)).status,201);
+  assert.equal((await call(qa+'projects',data(),b)).status,402);
+  const list=async p=>(await (await call(p+'projects')).json()).projects;
+  assert.equal((await list(normal)).length,1);
+  const sites=await list(qa);assert.equal(sites.length,10);
+  assert.equal((await call(normal+'projects/'+sites[0].id+'/kind')).status,404);
+  assert.equal((await call(qa+'projects/'+sites[0].id+'/automation/hosting',{},b)).status,403);
+});
 const prompt=`Référence fictive ${reference} avec mes photos du jardin.`;
 const fixtureHtml=`<html lang="fr"><head><title>Rivage</title><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/theme.css"></head>
   <body><h1>Les jardins</h1><button onclick="this.textContent='Ouvert'">Menu</button><img src="/jardin.png"><img src="/bad.png?blocked=1"></body></html>`;
@@ -143,7 +216,7 @@ test('Cloudflare : aucune commande du moteur ni cookie via le Worker des aperçu
   assert.equal((await preview.fetch(new Request(PREVIEW_ORIGIN+route,{headers:{cookie:'omit'}}),env)).status,200);
 });
 
-test('Cloudflare local : Durable Object, alarme, D1, R2, compilation, restauration, isolation et redémarrage',{timeout:140000},async t=>{
+test('Cloudflare local : Durable Object, alarme, D1, R2, compilation, restauration, isolation et redémarrage',{timeout:220000},async t=>{
   const kit=await isolatedKit(),key=randomUUID(),scope='a'.repeat(64);
   const server=createServer(async(req,res)=>{
     if(req.headers.authorization!==`Bearer ${key}`)return res.writeHead(403).end();
@@ -152,7 +225,7 @@ test('Cloudflare local : Durable Object, alarme, D1, R2, compilation, restaurati
       const input=JSON.parse(Buffer.concat(chunks));
       const signal=AbortSignal.timeout(70000);
       const data=input.task==='reference'?await externalView(input.args):input.task==='compare'?await kit.compare(input.reference,input.preview,signal):
-        input.task==='compile'?await kit.build(input.files,input.output,signal):input.task==='image'?await kit.image(input,input.format,signal):await kit.inspect(input.assets,{width:input.width,route:input.route,actions:input.actions},signal);
+        input.task==='compile'?await kit.build(input.files,input.output,signal):input.task==='image'?await kit.image(input,input.format,signal):input.task==='video'?await kit.video(input,signal):await kit.inspect(input.assets,{width:input.width,route:input.route,actions:input.actions},signal,input.audit);
       res.end(JSON.stringify(data));
     }catch{res.writeHead(502).end();}
   });
@@ -189,7 +262,8 @@ test('Cloudflare local : Durable Object, alarme, D1, R2, compilation, restaurati
   assert.equal((await send('','PUT',input)).status,202);
   assert.equal((await send('','GET',undefined,'b'.repeat(64))).status,404);
   const first=await settle();assert.equal(first.state,'idle');assert.equal(first.build?.phase,'ready');
-  assert.equal(first.calls,4);assert.equal(first.revision,2);
+  assert.equal(first.calls,5);assert.equal(first.revision,2);
+  assert.equal(first.steps[1].tool,'prepare_work');
   assert.equal(first.review.decision,'verified');
   assert.equal(first.steps.filter(s=>s.title?.includes('Reprise automatique')).length,1);
   const url=new URL(first.preview);assert.equal(url.origin,'https://preview.example.test');
@@ -198,7 +272,7 @@ test('Cloudflare local : Durable Object, alarme, D1, R2, compilation, restaurati
   assert.equal((await send(`/artifacts/${first.selected}`)).status,200);
   for(let i=0;i<50&&(await (await send('/replica')).json()).n<2;i++)await wait(100);
   assert.equal((await (await send('/replica')).json()).n,2);
-  const edit={action:'save',revision:2,path:'index.html',text:'<html lang="fr"><title>Test</title><h1>Modifié</h1></html>'};
+  const edit={action:'save',revision:2,path:'index.html',text:samplePage('<html lang="fr"><title>Test</title><h1>Modifié</h1></html>')};
   assert.equal((await send('/sources','POST',edit)).status,202);
   assert.equal((await send('/sources','POST',edit)).status,409);
   const edited=await settle();assert.equal(edited.build.phase,'ready');
@@ -286,7 +360,7 @@ test('Cloudflare local : Durable Object, alarme, D1, R2, compilation, restaurati
   });
   await t.test('Visite dès la première consigne, sans demander au modèle de déclencher la lecture',async()=>{
     const fresh='b'.repeat(64);
-    const data={...input,model:'fixture/routing',prompt:'Crée une page comme riad.example.net/fr/'};
+    const data={...input,model:'fixture/routing',agent:'plan',prompt:'Analyse riad.example.net/fr/'};
     assert.equal((await send('','PUT',data,fresh)).status,202);
     const created=await settle(fresh);
     assert.equal(created.calls,1);assert.equal(created.steps[1].tool,'browse_web');
@@ -316,5 +390,82 @@ test('Cloudflare local : Durable Object, alarme, D1, R2, compilation, restaurati
     assert.equal(final.build.phase,'ready');assert.equal(final.steps.at(-1).text,'Photo de remplacement.');
     const file=await (await send('/file?path=public/paysage.webp')).json();
     assert.equal(file.image.credit.license,'cc0');assert.equal(file.image.width,640);
+  });
+  await t.test('Une correction ne disparaît pas après reconstruction et sa vérification reste obligatoire',async()=>{
+    const space='e'.repeat(64);
+    assert.equal((await send('','PUT',input,space)).status,202);
+    const initial=await settle(space);
+    assert.equal(initial.state,'idle');
+    assert.equal((await send('/prompts','POST',{model:input.model,prompt:'Correction avec oubli',expectedTurn:1,requestId:randomUUID()},space)).status,202);
+    const corrected=await settle(space);
+    assert.equal(corrected.state,'idle',JSON.stringify(corrected.steps.slice(-5)));
+    assert.deepEqual(corrected.review,{decision:'verified',checks:2,revision:3});
+    assert.equal(corrected.turn,2);assert.notEqual(corrected.selected,initial.selected);
+    assert.equal(corrected.steps.at(-1).text,'Adresse vérifiée.');
+    assert.match(await (await send(new URL(corrected.preview).pathname)).text(),/Place des Lys/);
+  });
+  await t.test('Une création sans rendu reste en pause ; une réponse manquante ne déclenche pas de boucle',async()=>{
+    const space='f'.repeat(64);
+    assert.equal((await send('','PUT',{...input,prompt:'Travail sans preuve'},space)).status,202);
+    const blocked=await settle(space);
+    assert.equal(blocked.pauseReason,'review');assert.equal(blocked.state,'paused');assert.equal(blocked.calls,3);
+    assert.equal(blocked.conversationSize,1);assert.equal(blocked.canRetry,true);
+    assert.equal((await send('/retry','POST',{requestId:randomUUID(),revision:0,expectedTurn:1},space)).status,202);
+    const again=await settle(space);assert.equal(again.pauseReason,'review');assert.equal(again.conversationSize,1);
+    assert.equal((await send('/prompts','POST',{model:input.model,prompt:'Coordonnées manquantes',expectedTurn:2,requestId:randomUUID()},space)).status,202);
+    const question=await settle(space);
+    assert.equal(question.pauseReason,'missing_input');assert.equal(question.state,'paused');assert.equal(question.calls,3);
+    assert.equal(question.steps.at(-1).text,'Quel est votre numéro de téléphone ?');assert.ok(!question.canRetry);
+  });
+  await t.test('Une version compilée mais non revue ne remplace pas l’aperçu valide ; annulation possible',async()=>{
+    const space='1'.repeat(64);
+    assert.equal((await send('','PUT',input,space)).status,202);
+    const original=await settle(space);
+    assert.equal((await send('/prompts','POST',{model:input.model,prompt:'Modification sans revue',expectedTurn:1,requestId:randomUUID()},space)).status,202);
+    const staged=await settle(space);
+    assert.equal(staged.state,'paused');assert.equal(staged.pauseReason,'review');
+    assert.equal(staged.revision,3);assert.equal(staged.build.revision,3);
+    assert.equal(staged.selected,original.selected);assert.equal(staged.preview,original.preview);
+    assert.equal(staged.versions.length,1);assert.equal(staged.previousRevision,2);
+    assert.match((await (await send('/file?path=index.html','GET',undefined,space)).json()).text,/Candidat/);
+    assert.equal((await send('/sources','POST',{action:'restore',revision:3},space)).status,202);
+    const reverted=await settle(space);assert.equal(reverted.state,'idle');assert.equal(reverted.revision,4);
+    assert.match((await (await send('/file?path=index.html','GET',undefined,space)).json()).text,/Initial/);
+  });
+  await t.test('Site bilingue : valider les menus sur les deux pages aux deux largeurs avant de livrer',async()=>{
+    const space='3'.repeat(64);
+    assert.equal((await send('','PUT',{...input,prompt:'Site bilingue avec menu'},space)).status,202);
+    const result=await settle(space);
+    assert.equal(result.state,'idle',JSON.stringify(result.steps.slice(-8)));
+    assert.equal(result.steps.filter(s=>s.tool==='browser_session'&&s.state==='completed').length,4);
+    assert.equal(result.steps.filter(s=>s.tool==='review_project'&&s.state==='error').length,1);
+    assert.deepEqual(result.progress,{total:2,verified:2});
+    assert.equal(result.conversationSize,2);
+    assert.match(await (await send(new URL(result.preview).pathname+'en/')).text(),/House/);
+  });
+  await t.test('Limitation après lecture : redémarrage, reprise du même tour et arrêt manuel',async()=>{
+    const space='2'.repeat(64);
+    const startInput={...input,agent:'plan',prompt:'Attente temporaire'};
+    const snapshot=async()=> (await send('','GET',undefined,space)).json();
+    assert.equal((await send('','PUT',startInput,space)).status,202);
+    for(let i=0;i<60&&!(await snapshot()).retryAt;i++)await wait(100);
+    const pending=await snapshot();assert.equal(pending.state,'queued');assert.ok(pending.retryAt>Date.now());
+    assert.equal(pending.calls,1);assert.equal(pending.conversationSize,1);
+    assert.equal((await send('','PUT',startInput,space)).status,202);
+    await worker.stop();worker=await start();
+    assert.equal((await snapshot()).runId,pending.runId);
+    const resumed=await settle(space);
+    assert.equal(resumed.state,'idle');assert.equal(resumed.calls,2);assert.equal(resumed.turn,1);
+    assert.equal(resumed.retryAt,undefined);assert.equal(resumed.conversationSize,2);
+    assert.equal(resumed.steps.filter(step=>step.tool==='list_files').length,1);
+    assert.equal(resumed.steps.at(-1).text,'Analyse reprise.');
+    const ask=(prompt,expectedTurn)=>send('/prompts','POST',{prompt,expectedTurn,requestId:randomUUID(),model:input.model},space);
+    assert.equal((await ask('Interruption du flux',1)).status,202);
+    const stopped=await settle(space);assert.equal(stopped.state,'failed');assert.equal(stopped.retryAt,undefined);
+    assert.equal((await ask('Attente temporaire',2)).status,202);
+    for(let i=0;i<60&&!(await snapshot()).retryAt;i++)await wait(100);
+    const queued=await snapshot();assert.ok(queued.retryAt);
+    assert.equal((await send('/abort','POST',{runId:queued.runId},space)).status,202);
+    const aborted=await snapshot();assert.equal(aborted.retryAt,undefined);assert.equal(aborted.state,'failed');
   });
 });

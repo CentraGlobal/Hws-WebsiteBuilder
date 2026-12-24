@@ -5,8 +5,37 @@ import {browsePublicPage} from './public-page.mjs';
 import {readFile} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {chromium} from 'playwright';
+import {samplePage} from './cloudflare/consent-fixture.mjs';
 const kit=await isolatedKit();
 const signal=()=>AbortSignal.timeout(130000);
+test('Contrôle réel : consentement entre deux langues, petit écran, débordement, chevauchements, espaces et liens',async()=>{
+  const source=samplePage('<html lang="fr"><title>Riad</title><h1>Accueil</h1><a href="/en/">English</a></html>');
+  const other=samplePage('<html lang="en"><title>Riad</title><h1>Home</h1><a href="/">Français</a></html>',true);
+  const files=html=>[['index.html',Buffer.from(html).toString('base64')],['en/index.html',Buffer.from(other).toString('base64')]];
+  const audit=(html,width)=>kit.inspect(files(html),{route:'/',width,actions:[]},signal(),{routes:['/en/'],consent:true});
+  for(const width of [390,1440]){
+    const {report}=await audit(source,width);
+    assert.deepEqual(report.views.flatMap(v=>v.issues),[]);
+    assert.ok(report.views.some(v=>v.lang==='en'));
+    assert.deepEqual(report.views.filter(v=>v.path==='/').map(v=>v.width).sort((a,b)=>a-b),width===390?[320,375,390,430,768]:[1024,1366,1440,1920]);
+  }
+  const broken=source.replace('apply(false,false)','apply(true,true)').replace('<h1>',`<script>fetch('https://www.google-analytics.com/collect',{mode:'no-cors'})</script><style>@media(max-width:330px){.wide{width:480px}}.over{position:absolute;left:0;top:5px}</style><section class="wide">1</section><section style="margin-top:500px">2</section><button class="over">Un</button><button class="over">Deux</button><a href="/absent">Lien</a><h1>`);
+  const {report}=await audit(broken,390);
+  assert.match(report.views[0].issues.join(),/Consent check failed/);
+  assert.match(report.views[0].issues.join(),/Tracking before consent/);
+  assert.match(report.views[0].issues.join(),/Missing internal destination/);
+  assert.match(report.views[0].warnings.join(),/Overlapping controls/);
+  assert.match(report.views[0].warnings.join(),/Gap 500px/);
+  assert.ok(report.views.find(v=>v.width===320).issues.some(i=>i.includes('overflow')));
+  assert.equal(report.overflow,false);
+});
+test('Un bouton sans effet ne produit pas de preuve de parcours',async()=>{
+  const assets=[['index.html',Buffer.from('<h1>Riad</h1><button id="noop">Voir</button><button id="open" onclick="document.querySelector(\'h1\').textContent=\'Tarifs\'">Tarifs</button>').toString('base64')]];
+  const run=(selector,value)=>kit.inspect(assets,{width:1440,route:'/',actions:[{action:'click',selector},{action:'text',selector:'h1',value}]},signal());
+  assert.equal((await run('#noop','Riad')).report.changed,false);
+  assert.equal((await run('#open','Tarifs')).report.changed,true);
+  await assert.rejects(run('#noop','Tarifs'),/Text assertion failed/);
+});
 test('site de recette indépendant : hydratation, ouverture du menu au toucher, styles et découverte des liens',async()=>{
   const requests=[];
   const read=async url=>{

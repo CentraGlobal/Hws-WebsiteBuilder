@@ -1,11 +1,13 @@
 import {chromium} from 'playwright-core';
 import {resolveAsset,mime} from './assets.mjs';
+import {auditSite} from './audit.mjs';
 
-export async function browse({assets,route,width,actions,server}) {
+export async function browse({assets,route,width,actions,server,audit}) {
   const files=new Map(assets);
   const browser=await chromium.launch({executablePath:'/usr/bin/chromium',timeout:10000});
   try {
     const errors=[];
+    const tracking={analytics:false,marketing:false,blocked:new Set()};
     const origin=server?'http://127.0.0.1:3000':'https://project.invalid';
     const page=await browser.newPage({serviceWorkers:'block',hasTouch:width<800,isMobile:width<800,
       reducedMotion:'reduce',viewport:{width,height:width<800?844:900}});
@@ -15,6 +17,15 @@ export async function browse({assets,route,width,actions,server}) {
     page.on('popup',p=>void p.close());
     await page.route('**/*',async request=>{
       const url=new URL(request.request().url());
+      if(audit){
+        const category=/(^|\.)(facebook\.net|facebook\.com|doubleclick\.net|googleadservices\.com|ads\.linkedin\.com|analytics\.tiktok\.com)$/.test(url.hostname)?'marketing':
+          /(^|\.)(google-analytics\.com|googletagmanager\.com|clarity\.ms|hotjar\.com|plausible\.io)$/.test(url.hostname)?'analytics':null;
+        if(category){
+          if(!tracking[category])tracking.blocked.add(category);
+          // Measure requests without contacting third parties, including after opt-in.
+          return request.fulfill({status:204,body:''});
+        }
+      }
       if(server && url.origin===origin && request.request().method()==='GET') return request.continue();
       const key=url.origin===origin && resolveAsset(files,url.pathname);
       if(!key||request.request().method()!=='GET') {
@@ -32,8 +43,10 @@ export async function browse({assets,route,width,actions,server}) {
     });
     const response=await page.goto(origin+route,{waitUntil:'load',timeout:9000});
     if(!response?.ok()) throw Error('Page unavailable');
+    let changed=false;
     for(const {action,selector,value} of actions) {
       const target=page.locator(`css=${selector}`);
+      const before=['click','fill','press','select'].includes(action)?await state(page):null;
       if(action==='click') await (width<800?target.tap():target.click());
       else if(action==='fill') await target.fill(value);
       else if(action==='press') await target.press(value);
@@ -41,7 +54,19 @@ export async function browse({assets,route,width,actions,server}) {
       else if(action==='hover') await target.hover();
       else if(action==='scroll') await target.scrollIntoViewIfNeeded();
       else if(action==='visible') await target.waitFor({state:'visible'});
+      else if(action==='hidden') await target.waitFor({state:'hidden'});
+      else if(action==='text') {
+        await target.waitFor({state:'visible'});
+        if(!value.trim()||!(await target.innerText()).includes(value))throw Error('Text assertion failed');
+      }
+      else if(action==='checked') {
+        if(!['true','false'].includes(value)||await target.isChecked()!==(value==='true'))throw Error('Control assertion failed');
+      }
       else throw Error('Unknown browser action');
+      if(before){
+        await page.waitForTimeout(100);
+        if(before!==await state(page))changed=true;
+      }
     }
     await page.waitForTimeout(250);
     if(new URL(page.url()).origin!==origin) throw Error('Navigation outside the project');
@@ -93,10 +118,18 @@ export async function browse({assets,route,width,actions,server}) {
       description:document.querySelector('meta[name="description"]')?.content.slice(0,360)??'',
       canonical:document.querySelector('link[rel="canonical"]')?.href.slice(0,400)??'',
       h1:document.querySelectorAll('h1').length,overflow:document.documentElement.scrollWidth>innerWidth,
-       controls:controls.slice(0,30).map(e=>[e.tagName,(e.id||'').slice(0,65),(e.innerText||e.getAttribute('aria-label')||'').slice(0,80)]),
+       controls:controls.filter(el=>!el.closest('[data-hws-consent]')).slice(0,30).map(e=>[e.tagName,(e.id||'').slice(0,65),(e.innerText||e.getAttribute('aria-label')||'').slice(0,80)]),
       text:document.body?.innerText.slice(0,3800)??'',path:location.pathname.slice(0,300)};
     });
-    return {report:{...report,width,errors:errors.slice(0,6),actions:actions.length},
-      capture:(await page.screenshot({type:'jpeg',quality:60,timeout:4000})).toString('base64')};
+    const capture=(await page.screenshot({type:'jpeg',quality:60,timeout:4000})).toString('base64');
+    if(audit&&!server)report.views=await auditSite(page,files,origin,width,audit,tracking);
+    return {report:{...report,width,changed,errors:errors.slice(0,6),actions:actions.length},capture};
   } finally {await browser.close();}
+}
+
+// Only compare locally; form values and navigation parameters never leave Chromium here.
+function state(page){
+  return page.evaluate(()=>JSON.stringify([location.href,document.body.innerText.slice(0,24000),
+    [...document.querySelectorAll('input,select,textarea,dialog,details,button,img,[aria-expanded],[aria-selected],[role=dialog]')].slice(0,160).map(el=>
+      [el.id,el.value,el.checked,el.open,el.getAttribute('aria-expanded'),el.getAttribute('aria-selected'),el.getAttribute('aria-pressed'),el.currentSrc,el.checkVisibility({visibilityProperty:true})])]));
 }

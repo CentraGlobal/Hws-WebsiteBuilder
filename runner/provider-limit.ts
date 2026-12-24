@@ -4,6 +4,7 @@ import {z} from 'zod';
 // passes a category and wait time, not provider messages or account information.
 export function providerLimit(status:number, payload:unknown, retryHeader:string|null) {
   const text=JSON.stringify(payload??'').slice(0,32000).toLowerCase().replace(/[-_]/g,' ');
+  if(status===429&&/requests per day|daily (?:rate |request )?limit|per.day:free|spending (?:limit|cap)|budget (?:reached|exceeded)/.test(text))return {reason:'quota'};
   if(status===402||/insufficient (quota|funds|credits?|balance)|billing hard limit|quota (?:has been )?(?:exhausted|exceeded|reached)|exceeded (?:your )?(?:current )?quota|(?:usage|spending|monthly|daily|credit|billing) limit (?:has been )?(?:exceeded|reached)|(?:out of|not enough) credits|credit balance is too low|budget exceeded/.test(text)) {
     return {reason:'quota'};
   }

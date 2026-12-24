@@ -73,16 +73,23 @@ function pack(rid,assets){
   const size=Buffer.alloc(4);size.writeUInt32BE(header.length);
   return {index:{entries,start:4+header.length},bytes,body:Buffer.concat([size,header,...files])};
 }
-export async function compile({bucket,task,s,files,directory,progress,guard,expectMedia=false}){
+export async function compile({bucket,task,s,files,directory,progress,guard,expectMedia=false,mission}){
   const started=Date.now();
   const input=await sourceFiles(bucket,s,files);guard();
-  const {assets}=await task({task:'compile',files:input,output:directory});guard();
+  const compiled=await task({task:'compile',files:input,output:directory,diagnostics:true});guard();
+  if(typeof compiled?.problem==='string')throw new ReferenceFailure('Build diagnostic (untrusted): '+compiled.problem.slice(0,1500));
+  const {assets}=compiled;
   const rid=crypto.randomUUID();
   const bundle=pack(rid,assets),checks=[],captures=[],reports=[];
   const key=release(s,rid);
   for(const width of [390,1440]){
     progress(width);
-    const {report,capture}=await inspect(task,assets,{width,route:'/',actions:[]});guard();
+    let baseline;
+    if(mission&&s.selected){
+      const prior=await bucket.get(`${release(s,s.selected)}.${width}`);guard();
+      if(prior&&prior.size<=1350000)baseline=Buffer.from(await prior.arrayBuffer()).toString('base64');
+    }
+    const {report,capture}=await inspect(task,assets,{width,route:'/',actions:[]},mission?{routes:mission.routes,consent:true,baseline}:undefined);guard();
     reports.push(report);
     checks.push({width,title:report.title,lang:report.lang,h1:report.h1,overflow:false});
     captures.push({source:'preview',revision:s.version,width,jpeg:capture});
@@ -91,8 +98,23 @@ export async function compile({bucket,task,s,files,directory,progress,guard,expe
     const issue=mediaIssue(report,expectMedia);
     return issue?[`${report.width}px: ${issue}`]:[];
   });
+  if(issues.length)throw Object.assign(new ReferenceFailure(issues.join(' ').slice(0,235)),{reports,media:true});
+  for(const report of reports){
+    if(report.errors.length||report.overflow||!report.text.trim())issues.push(`${report.width}px: check page content, errors and overflow`);
+    if(!mission)continue;
+    const views=report.views??[];
+    if(report.change&&(report.change.meanDelta>20||report.change.regions.some(delta=>delta>45))){
+      views[0]?.warnings.push(`Large visual difference vs last preview: RGB mean ${report.change.meanDelta}, regions ${report.change.regions.join(', ')}`);
+    }
+    for(const width of report.width===390?[320,375,390,430,768]:[1024,1366,1440,1920]){
+      if(!views.some(v=>v.width===width))issues.push(`Missing viewport evidence ${width}`);
+    }
+    for(const view of views)for(const item of view.issues)issues.push(`${view.path} ${view.width}px: ${item}`);
+    for(const lang of mission.languages){
+      if(!views.some(v=>v.lang.toLowerCase()===lang.toLowerCase()||v.lang.toLowerCase().startsWith(lang.toLowerCase()+'-')))issues.push(`No rendered ${lang} page at ${report.width}px`);
+    }
+  }
   if(issues.length)throw Object.assign(new ReferenceFailure(issues.join(' ').slice(0,235)),{reports});
-  if(reports.some(report=>report.errors.length||report.overflow||!report.text.trim()))throw Error('Browser check failed');
   const meta=artifactVersion.parse({rid,checks,revision:s.version,files:assets.length,bytes:bundle.bytes,
     duration:Date.now()-started,createdAt:new Date().toISOString()});
   // No selected version changes until the entire immutable bundle is readable.
@@ -102,8 +124,8 @@ export async function compile({bucket,task,s,files,directory,progress,guard,expe
   guard();
   return {meta,captures,reports};
 }
-async function inspect(task,assets,options){
-  const {report,capture}=proof.parse(await task({task:'browser',assets,...journey.parse(options)}));
+async function inspect(task,assets,options,audit){
+  const {report,capture}=proof.parse(await task({task:'browser',assets,...journey.parse(options),audit}));
   if(report.width!==options.width||report.actions!==options.actions.length||imageType(Buffer.from(capture,'base64'))!=='image/jpeg')throw Error('Invalid proof');
   return {report,capture};
 }

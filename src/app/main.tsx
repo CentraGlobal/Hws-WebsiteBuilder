@@ -5,7 +5,7 @@ import './product.css';
 import './workbench.css';
 import './appearance.css';
 import { Brand } from './studio-identity';
-import { projectApi,accountApi,bindContext } from './api';
+import { projectApi,accountApi,bindContext,studioBase } from './api';
 import type {Profile} from '../site/accounts';
 import type { ProjectKind } from '../site/automation';
 
@@ -14,7 +14,7 @@ const Studio = lazy(() => import('./studio'));
 const StandalonePreview = lazy(() => import('./standalone-preview'));
 const AgentStudio = lazy(() => import('./agent-studio'));
 const Accounts = lazy(()=>import('./accounts'));
-const editorId = location.pathname.match(/^\/editor\/([\da-f-]{36})\/?$/)?.[1];
+const editorId = location.pathname.slice(studioBase.length).match(/^\/editor\/([\da-f-]{36})\/?$/)?.[1];
 const isPrivatePreview = new URLSearchParams(location.search).get('mode') === 'preview';
 
 const loading = <main className="loading"><Brand/><p role="status">Ouverture de votre espace…</p></main>;
@@ -36,7 +36,7 @@ function EditorEntry({ id,profile }: { id: string;profile?:Profile }) {
   if (!kind) return loading;
   if (kind === 'legacy' && isPrivatePreview) return <StandalonePreview projectId={id}/>;
   if (kind === 'legacy' && (legacyComposer || new URLSearchParams(location.search).get('mode')==='legacy')) return <Studio projectId={id} legacyComposer={legacyComposer}/>;
-  return <AgentStudio projectId={id} name={name} historical={kind==='legacy'} previewFirst={isPrivatePreview} locked={profile?.role==='viewer'} canDeploy={!profile||profile.role==='owner'}/>;
+  return <AgentStudio projectId={id} name={name} historical={kind==='legacy'} previewFirst={isPrivatePreview} locked={profile?.role==='viewer'} canDeploy={!studioBase&&(!profile||profile.role==='owner')}/>;
 }
 
 function SessionGate(){

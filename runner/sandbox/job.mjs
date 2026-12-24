@@ -157,9 +157,19 @@ async function render({route}) {
   }
   return {status:200,body:Buffer.concat(chunks).toString('base64'),type:response.headers.get('content-type')?.split(';')[0]};
 }
+let diagnostics=false;
 try {
   let text='';process.stdin.setEncoding('utf8');for await (const part of process.stdin) text+=part;
   const input=JSON.parse(text);
+  diagnostics=input.task==='compile'&&input.diagnostics===true;
   const result=input.task==='video'?await video(input):input.task==='compare'?await compare(input):input.task==='image'?await image(input):input.task==='research'?await research(input):input.task==='render'?await render(input):input.task==='browser'?await browse(input):input.task==='catalog'?{installed}:await compile(input);
   process.stdout.write(JSON.stringify(result));
-} catch(error) {process.stderr.write(String(error.message).slice(-2600));process.exitCode=1;}
+} catch(error) {
+  if(!diagnostics){process.stderr.write(String(error.message).slice(-2600));process.exitCode=1;}
+  else {
+    // Emit only a compact description from the offline build. No environment or full logs.
+    const problem=String(error.message).split('\n').filter(line=>!/(?:token|cookie|secret|authorization|bearer|password|\.env|https?:\/\/)/i.test(line))
+      .join('\n').replaceAll('/job/','').slice(0,1500);
+    process.stdout.write(JSON.stringify({problem:problem||'Build failed'}));
+  }
+}

@@ -27,7 +27,7 @@ export function projectReview(saved={}) {
       const key=`${report.path??'/'}:${report.width}`;
       if(report.overflow||report.errors?.length||report.images?.broken)issues.add(key);
       else {issues.delete(key);widths.add(report.width);if(interacted&&report.actions>0)journey=true;}
-      if(compiled&&report.controls?.some(([tag])=>['BUTTON','INPUT','SELECT'].includes(tag)))interactive=true;
+      if(compiled&&(report.views?report.views.some(v=>v.buttons>0):report.controls?.some(([tag])=>['BUTTON','INPUT','SELECT'].includes(tag))))interactive=true;
     },
     failed(version,path,width) {
       if(revision!==version)reset(version);

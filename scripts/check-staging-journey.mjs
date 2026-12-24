@@ -2,7 +2,7 @@ import {chromium} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 
-const studio='https://hws-site-builder-staging.imad-0cc.workers.dev';
+const studio='https://hws-site-builder-staging.imad-0cc.workers.dev/recette/';
 const preview='https://hws-site-builder-preview.imad-0cc.workers.dev';
 const timeout=15*60_000;
 
@@ -27,7 +27,7 @@ async function journey(){
     stage='Connexion Cloudflare Access et ouverture du projet fictif';
     console.log('Connectez-vous dans cette fenêtre, puis ouvrez un projet de recette existant. Attendez le signal avant tout envoi.');
     const [initial]=await Promise.all([
-      page.waitForResponse(r=>r.url().startsWith(studio+'/api/projects/')&&/\/projects\/[a-f0-9-]{36}\/automation$/.test(r.url())&&r.ok(),{timeout}),
+      page.waitForResponse(r=>r.url().startsWith(studio+'api/projects/')&&/\/projects\/[a-f0-9-]{36}\/automation$/.test(r.url())&&r.ok()&&page.url().startsWith(studio+'editor/'),{timeout}),
       page.goto(studio,{waitUntil:'domcontentloaded'}),
     ]);
     const base=initial.url(),before=await initial.json();

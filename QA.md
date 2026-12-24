@@ -1,5 +1,28 @@
 # Vérifications — HWS Studio
 
+## Recette du moteur autonome — 24 décembre 2026
+
+Les résultats ci-dessous portent sur les tests locaux. La préproduction privée propose `/recette/` derrière Cloudflare Access. Chaque testeur possède un répertoire de dix projets fictifs avec son propre contexte de session, distinct du répertoire ordinaire. La publication reste bloquée et la durée d’essai reste applicable. Les demandes sont facturables. Utiliser uniquement des données fictives. Le profil Build y est proposé pour tester sans les guides privés ; contrôler le modèle avant l’envoi.
+
+- `npm run sandbox:prepare` est nécessaire après toute modification du navigateur. `npm run test:remote` utilise workerd local, des réponses IA déterministes, le kit Linux et Chromium. Le test bilingue impose quatre parcours de menu (deux langues et deux appareils), rejette une revue prématurée et vérifie les octets de la page anglaise. Le test de limitation redémarre le Worker entre deux alarmes et vérifie le nombre de lectures et de messages.
+- Les modifications IA commencent par une demande de plan au fournisseur. Elle compte dans les appels. Vérifier le coût réel, la prise en charge des schémas d’outils et la couverture du brief original : le moteur vérifie le plan déclaré mais ne prouve pas que le modèle a identifié chaque intention du client.
+- Le candidat reste privé jusqu’à la revue. L’accueil est mesuré à 320, 375, 390, 430, 768, 1024, 1366, 1440 et 1920 px. Les autres routes statiques sont inspectées à 390 et 1440 px, jusqu’à 16 routes en plus de l’accueil. Les preuves JPEG restent à 390 et 1440. Contrôler manuellement les cas ambigus (espaces intentionnels, animations, sections superposées, changements visuels importants) et les pages hors échantillon.
+- Les contrôles de consentement automatisés portent sur les exports de l’agent, via des attributs de test `data-hws-consent` sur les commandes localisées du site. Ils couvrent refus, personnalisation, choix sélectif, changement de langue si une deuxième route est détectée, retrait et acceptation. Les requêtes de domaines de mesure connus sont neutralisées. Vérifier séparément les autres émetteurs, le comportement dans l’iframe cloisonnée et sur le domaine public avant toute publication. Aucun formulaire réel, paiement ou réservation pendant la recette.
+- Pour la recette distante, tester chaque cas avec une seule consigne, puis fermer et rouvrir le Studio. Consigner modèle, révision, nombre d’interventions, coût, temps, défauts constatés et verdict. Les 302 Access et les simulations Wrangler ne valident pas les générations distantes.
+
+| Cas indépendant | Résultat observable exigé |
+|---|---|
+| Hôtel FR/EN, navigation et galerie | Parcours clavier/tactile, changement de langue, galerie précédente/suivante et fermeture |
+| Riad avec page arabe | Texte et navigation de droite à gauche ; langues conservées après une modification |
+| Restaurant avec section à retirer | Disparition du contenu, de ses liens et de ses traductions ; restauration du lot précédent |
+| Immobilier avec fiches et filtres | Les filtres changent les résultats ; retirer une fiche ne casse pas les autres |
+| Cabinet médical fictif | Validation des champs et états d’erreur sans transmission de données |
+| Entreprise de construction | Remplacement d’une photo sans perte des autres médias ni distorsion |
+| Agence de voyages | Liens internes valides, aucune fausse réservation ou destination inventée |
+| Portfolio | Corriger un débordement isolé à 320 px sans supprimer les animations souhaitées |
+| Maison d’hôtes | Corriger un espacement anormal entre sections sans changer les autres pages |
+| Boutique de démonstration | Contrôler les choix cookies, l’absence de traceurs avant accord et le retrait ; aucun achat |
+
 ## Recette de modification en préproduction
 
 `npm run check:staging` vérifie Access puis ouvre Chromium sans profil enregistré. Se connecter et ouvrir un projet fictif de recette au repos dans le même onglet. L’opérateur choisit le modèle et envoie la consigne unique indiquée dans le terminal (modification réelle du brouillon, facturable selon modèle). Le script n’envoie aucune consigne. Si l’accès de l’aperçu demande une deuxième connexion, la réaliser dans ce même contexte navigateur. Aucun identifiant, contenu du projet ou lien temporaire ne doit figurer dans le compte rendu.

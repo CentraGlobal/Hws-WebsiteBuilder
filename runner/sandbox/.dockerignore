@@ -3,6 +3,7 @@
 !package-lock.json
 !job.mjs
 !browser.mjs
+!audit.mjs
 !research.mjs
 !assets.mjs
 !Dockerfile
