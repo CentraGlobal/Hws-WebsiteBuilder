@@ -73,6 +73,14 @@ test('Recette privée : même identité, répertoires et sessions séparés, dix
   assert.equal(denied.status,403,(await denied.text()).slice(0,300));
   const context=async prefix=>(await (await call(prefix+'account')).json()).profile.contextId;
   const a=await context(normal),b=await context(qa);assert.notEqual(a,b);
+  const scenario={scenario:'atelier'};
+  assert.equal((await call(normal+'lab',scenario,a)).status,404);
+  assert.equal((await call(qa+'lab',scenario,b,'invalid')).status,403);
+  assert.equal((await call(qa+'lab',scenario,a)).status,409);
+  assert.ok([400,422].includes((await call(qa+'lab',{...scenario,prompt:'Interdit'},b)).status));
+  const attempts=await Promise.all([call(qa+'lab',scenario,b),call(qa+'lab',scenario,b)]);
+  assert.deepEqual(attempts.map(r=>r.status).sort(),[200,429]);
+  assert.deepEqual(await attempts.find(r=>r.ok).json(),{widths:[390,1440]});
   const data=()=>({kind:'automation',name:'Recette',model:'fixture/model',prompt:'Test',requestId:randomUUID()});
   assert.equal((await call(qa+'projects',data(),a)).status,409);
   assert.equal((await call(normal+'projects',data(),b)).status,409);

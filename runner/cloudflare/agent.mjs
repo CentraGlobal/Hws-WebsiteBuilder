@@ -14,6 +14,7 @@ import {projectStore} from './storage.mjs';
 import {compile,download,imageResponse,inspectSelected,newTicket,prefix,previewIndex,saveImage,saveBinary,servePreview} from './versions.mjs';
 import {journey,comparison} from '../kit-contract.mjs';
 import {isolatedTask} from './kit.ts';
+import {runLab} from './lab.mjs';
 import {mime,assetPath} from '../sandbox/assets.mjs';
 import {referenceTools,importTool,binaryTool,authorize,resourceReader,renderReference,staticPage,ReferenceFailure,destinations} from './reference.mjs';
 import {searchTool,listMediaTool,rememberMedia,searchImages,mediaIssue} from './media.mjs';
@@ -102,6 +103,9 @@ export class StudioAgent extends WorkerEntrypoint {
     const url=new URL(req.url),scope=req.headers.get('X-HWS-Agent-Scope');
     if(url.origin!=='https://hws-agent.internal'||req.headers.has('Origin')||!scope||!/^[a-f0-9]{64}$/.test(scope))return json({},403);
     try {
+      if(url.pathname==='/v1/lab'&&req.method==='POST'&&this.env.HWS_STAGING_LAB==='1'){
+        return json(await runLab(this.env.KIT_PACKAGES.vite,input=>isolatedTask(this.env.BUILDS,input)));
+      }
       if(url.pathname==='/v1/capabilities'&&req.method==='GET')return json(await capabilities(this.env));
       const id=url.pathname.match(/^\/v1\/workspaces\/([0-9a-f-]{36})(?:\/|$)/)?.[1];
       if(!z.uuid().safeParse(id).success)return json({},404);

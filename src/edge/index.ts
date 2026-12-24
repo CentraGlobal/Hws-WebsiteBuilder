@@ -470,6 +470,21 @@ export class ProjectDirectory extends DurableObject<Env> {
   private async route(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const store = this.ctx.storage.kv;
+    if(url.pathname==='/api/lab'&&request.method==='POST'){
+      const workspace=request.headers.get('X-HWS-Trusted-Workspace');
+      if(!workspace?.startsWith('qa_access_')||this.env.HWS_STUDIO_ONLY!=='1'||this.env.HWS_RUNTIME!=='authenticated'||
+        this.env.PROJECT_DIRECTORIES.idFromName(`hws:${workspace}`).toString()!==this.ctx.id.toString()||
+        request.headers.get('X-HWS-Trusted-Role')!=='owner'||request.headers.get('X-HWS-Trusted-Project')||!this.env.HWS_AGENT)return closed();
+      z.strictObject({scenario:z.literal('atelier')}).parse(await readJson(request,128));
+      if(!this.access(workspace).canEdit)throw new HttpError(403,'Essai inactif.');
+      if((store.get<number>('lab-next')??0)>Date.now())throw new HttpError(429,'Un contrôle est déjà lancé. Réessayez dans quelques minutes.');
+      store.put('lab-next',Date.now()+5*60_000);
+      const response=await this.env.HWS_AGENT.fetch(new Request('https://hws-agent.internal/v1/lab',{
+        method:'POST',headers:{'X-HWS-Agent-Scope':this.ctx.id.toString()},
+      }));
+      if(!response.ok)throw new HttpError(503,'Le contrôle technique n’a pas abouti.');
+      return json(z.strictObject({widths:z.tuple([z.literal(390),z.literal(1440)])}).parse(await response.json()));
+    }
     if (url.pathname === '/api/models' && request.method === 'GET') return json(await buildCatalog(this.env));
     if (url.pathname === '/api/automation' && request.method === 'GET') {
       if (this.legacyFixture) return json({ mode: 'legacy-fixture' } satisfies AutomationAvailability);
@@ -646,7 +661,7 @@ async function handleEditor(request: Request, url: URL, env: Env, local: boolean
   if(url.pathname==='/api/account'||url.pathname.startsWith('/api/account/'))return accountRoute(request,env,local,
     (workspace,id)=>env.PROJECT_DIRECTORIES.getByName(`hws:${workspace}`).canShare(id));
   const billing = commerceApi(url.pathname);
-  const directory = billing || url.pathname === '/api/models' || url.pathname === '/api/automation' || url.pathname === '/api/projects' || url.pathname.startsWith('/api/projects/');
+  const directory = billing || (url.pathname==='/api/lab'&&staging?.identity.workspaceId.startsWith('qa_access_')) || url.pathname === '/api/models' || url.pathname === '/api/automation' || url.pathname === '/api/projects' || url.pathname.startsWith('/api/projects/');
   if (!local||env.HWS_ACCOUNTS==='1') {
     if (!directory) throw new HttpError(404, 'Route inconnue.');
     if(!local&&!liveRuntime(env))return closed();

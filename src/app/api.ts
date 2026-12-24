@@ -36,6 +36,7 @@ export const accountApi={
   submit:(command:Command,body:object={})=>call<{step:'verify'|'reset'|'login'|'challenge'|'done'}>('account/'+command,payload('POST',body)),
 };
 export const projectsApi = {
+  lab:()=>call<{widths:number[]}>('lab',payload('POST',{scenario:'atelier'})),
   list: (signal?: AbortSignal) => call<{ projects: ProjectCard[] }>('projects', { signal }),
   create: (input: GeneratedProject | AutomationProjectInput) => call<{ id: string }>('projects', payload('POST', input)),
   automation: (signal?: AbortSignal) => call<AutomationAvailability>('automation', { signal }),

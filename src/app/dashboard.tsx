@@ -28,6 +28,14 @@ export default function Dashboard({profile}:{profile?:Profile}) {
   const [projects, setProjects] = useState<ProjectCard[]>();
   const [view, setView] = useState<View>(()=>!owner&&initialView()==='offer'?'projects':initialView());
   const [commerce, setCommerce] = useState<CommerceSummary>();
+  const [lab,setLab]=useState('');
+  async function checkLab(){
+    setLab('En cours…');
+    try{
+      const {widths}=await projectsApi.lab();
+      setLab(`Atelier fictif : modification, suppression, compilation et bouton Horaires vérifiés à ${widths.join(' et ')} px.`);
+    }catch(error){setLab(error instanceof Error?error.message:'Contrôle interrompu.');}
+  }
   const reloadCommerce = useCallback(async () => { if(!owner)return;try { setCommerce(await commerceApi.summary()); } catch { /* retry in the offer view */ } }, [owner]);
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState('recent');
@@ -155,6 +163,7 @@ export default function Dashboard({profile}:{profile?:Profile}) {
       </header>
       <main id="dashboard-content" className="dashboard-content" tabIndex={-1}>
         {studioBase&&<p className="dashboard-note" role="status">Recette privée · Sites fictifs uniquement · IA facturable · <a href="/">Quitter la recette</a></p>}
+        {studioBase&&owner&&<div className="dashboard-note"><button className="button secondary" type="button" disabled={lab==='En cours…'} onClick={checkLab}>Tester le moteur sans IA</button> <span role="status">{lab||'Atelier fictif temporaire · 1 compilation et 2 contrôles Chromium sur Cloudflare.'}</span></div>}
         {profile&&!owner&&<p role="status">Espace partagé · {profile.role==='viewer'?'Lecture seule':'Édition'}</p>}
         {view === 'projects' && !active.length && !loadError && projects && owner ? <Launchpad create={openCreate} disabled={!canCreate}/> : <div className="dashboard-heading">
           <div><h1>{titles[view]}</h1>

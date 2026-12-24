@@ -6,8 +6,17 @@ import {readFile} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {chromium} from 'playwright';
 import {samplePage} from './cloudflare/consent-fixture.mjs';
+import {runLab} from './cloudflare/lab.mjs';
 const kit=await isolatedKit();
 const signal=()=>AbortSignal.timeout(130000);
+test('Laboratoire staging : export réel et interactions sans fournisseur',async()=>{
+  const result=await runLab(kit.installed.vite,async({task,files,output,assets,...options})=>{
+    if(task==='compile')return kit.build(files,output,signal());
+    assert.equal(task,'browser');
+    return kit.inspect(assets,options,signal());
+  });
+  assert.deepEqual(result,{widths:[390,1440]});
+});
 test('Contrôle réel : consentement entre deux langues, petit écran, débordement, chevauchements, espaces et liens',async()=>{
   const source=samplePage('<html lang="fr"><title>Riad</title><h1>Accueil</h1><a href="/en/">English</a></html>');
   const other=samplePage('<html lang="en"><title>Riad</title><h1>Home</h1><a href="/">Français</a></html>',true);
