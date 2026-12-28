@@ -69,10 +69,9 @@ test('Studio → service → Docker → Chromium → transfert R2 → deux espac
       assert.equal(created.status(),201);
       const {id}=await created.json();
       await page.goto(`${origin}/editor/${id}`);
-      await page.getByRole('button',{name:'Options avancées'}).click();
+      assert.equal(await page.getByRole('button',{name:'Options avancées'}).count(),0);
       await page.getByRole('combobox',{name:'Agent',exact:true}).waitFor();
       assert.equal(await page.getByRole('combobox',{name:'Agent',exact:true}).innerText(),'HWS Web Architect');
-      await page.getByRole('button',{name:'Options avancées'}).click();
       return {page,base:`/api/projects/${id}/automation`};
     }
     const state=async p=>(await api(p.page,p.base)).json();
@@ -162,8 +161,8 @@ test('Studio → service → Docker → Chromium → transfert R2 → deux espac
     assert.equal((await hosting(b)).current,other);
     await deployed.close();
     const distinct=await hosting(b);assert.notEqual(distinct.url,live.url);await check(distinct.url,'Beta');
-    await a.page.getByRole('button',{name:'Discussion',exact:true}).click();
-    await a.page.getByRole('button',{name:'Options avancées'}).click();
+    await a.page.getByRole('button',{name:'Activité',exact:true}).click();
+    await a.page.getByRole('button',{name:'Journal',exact:true}).click();
     const button=name=>a.page.getByRole('button',{name,exact:true});
     const before=await state(a);
     const edit={action:'save',revision:before.revision,path:'main.jsx',text:'interdit'};
@@ -197,7 +196,7 @@ test('Studio → service → Docker → Chromium → transfert R2 → deux espac
     await a.page.getByRole('button',{name:'Fichiers',exact:true}).click();
     for(const name of ['public','images','visuel.webp'])await a.page.getByRole('button',{name,exact:true}).click();
     await a.page.getByRole('img',{name:'public/images/visuel.webp'}).evaluate(img=>img.decode());
-    await a.page.getByRole('button',{name:'Discussion',exact:true}).click();
+    await a.page.getByRole('button',{name:'Activité',exact:true}).click();
     const beforeBuild=await state(a);assert.equal(beforeBuild.imagesAdded,true);
     await a.page.getByRole('button',{name:'Recompiler sans appel IA'}).click();
     await a.page.getByLabel('Dossier de sortie').fill('dist');
