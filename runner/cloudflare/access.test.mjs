@@ -45,6 +45,12 @@ test('Access : le rendu exige sa propre audience et ne relaie aucun identifiant'
   const path=`${origin}/__hws_preview/${'1'.repeat(64)}/${'2'.repeat(48)}/`;
   for(const token of [null,await sign()])assert.equal((await render(request(path,token),env,publicKey)).status,403);
   const authorized=await sign({aud:[preview]});
+  const ready=origin+'/access-ready';
+  for(const token of [null,await sign()])assert.equal((await render(request(ready,token),env,publicKey)).status,403);
+  const confirmation=await render(request(ready,authorized),env,publicKey);
+  assert.equal(confirmation.status,200);
+  assert.match(confirmation.headers.get('cache-control'),/no-store/);
+  assert.match(await confirmation.text(),/Revenez dans le Studio/);
   assert.equal((await render(request(origin+'/v1/capabilities',authorized),env,publicKey)).status,404);
   assert.equal((await render(request(path,authorized),env,publicKey)).status,200);
   assert.equal(calls,1);

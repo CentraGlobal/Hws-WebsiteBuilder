@@ -82,6 +82,29 @@ test('répartition : le site reste sur son moteur après redimensionnement, une 
   expect(visits).toEqual(['B','A']);
 });
 
+test('aperçu privé : reprise après une session séparée sans exposer le ticket',async({page})=>{
+  const project=await createTestProject(page.request,'Aperçu privé','blank');
+  const host='https://hws-site-builder-preview.test.workers.dev';
+  let ready=false;
+  await page.route(`**${project.api}/automation`,route=>route.fulfill({json:{
+    state:'idle',steps:[],permissions:[],revision:1,turn:0,calls:0,preview:host+'/__hws_preview/test/ticket/',
+  }}));
+  await page.route(`${host}/**`,route=>route.fulfill({contentType:'text/html',body:ready
+    ? `<button onclick="this.textContent='Ouvert'">Menu</button><script>parent.postMessage('hws:preview:loaded','*')</script>`:''}));
+  await page.goto(project.editor);
+  await page.getByRole('button',{name:'Refuser l’optionnel'}).click();
+  const link=page.getByRole('link',{name:'Vérifier mon accès'});
+  await expect(link).toHaveAttribute('href',host+'/access-ready',{timeout:12000});
+  ready=true;
+  await link.click();
+  await page.bringToFront();
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  const menu=page.frameLocator('iframe[title="Aperçu isolé du projet"]').getByRole('button');
+  await menu.click();
+  await expect(menu).toHaveText('Ouvert');
+  await expect(link).toHaveCount(0);
+});
+
 test('pause après vérification : accès tactile à l’aperçu et préparation sans envoi',async({browser},info)=>{
   const context=await browser.newContext({baseURL:origin,hasTouch:true,reducedMotion:'reduce'});
   try {

@@ -59,6 +59,44 @@ const pauseText={
 };
 const errorText = (value: unknown) => value instanceof Error ? value.message : 'Impossible de joindre l’espace de travail.';
 
+function PreviewFrame({src,mobile,reload}:{src:string;mobile:boolean;reload:()=>void}) {
+  const frame=useRef<HTMLIFrameElement>(null);
+  const reconnecting=useRef(false);
+  const [delayed,setDelayed]=useState(false);
+  const url=new URL(src,location.href);
+  const protectedFrame=url.protocol==='https:' && url.hostname.startsWith('hws-site-builder-preview.') && url.hostname.endsWith('.workers.dev');
+  useEffect(()=>{
+    if(!protectedFrame)return;
+    const timer=window.setTimeout(()=>setDelayed(true),8000);
+    const loaded=(event:MessageEvent)=>{
+      // A sandboxed document has an opaque origin. This signal only dismisses the hint.
+      if(!frame.current||event.source!==frame.current.contentWindow||event.origin!=='null'||event.data!=='hws:preview:loaded')return;
+      window.clearTimeout(timer);
+      setDelayed(false);
+    };
+    window.addEventListener('message',loaded);
+    return ()=>{window.clearTimeout(timer);window.removeEventListener('message',loaded);};
+  },[protectedFrame]);
+  useEffect(()=>{
+    const resume=()=>{
+      if(!reconnecting.current||document.hidden)return;
+      reconnecting.current=false;
+      reload();
+    };
+    window.addEventListener('focus',resume);
+    document.addEventListener('visibilitychange',resume);
+    return ()=>{window.removeEventListener('focus',resume);document.removeEventListener('visibilitychange',resume);};
+  },[reload]);
+  return <>
+    {delayed&&<div role="status" className="preview-recovery">
+      <p>Le chargement de l’aperçu n’est pas confirmé. Vérifiez votre accès Cloudflare dans un nouvel onglet, puis revenez ici.</p>
+      <a className="button secondary" target="_blank" rel="noopener noreferrer" href={`${url.origin}/access-ready`} onClick={()=>{reconnecting.current=true;}}>Vérifier mon accès</a>
+      <button type="button" className="button secondary" onClick={reload}>Réessayer</button>
+    </div>}
+    <iframe ref={frame} className={mobile?'builder-handset':undefined} title="Aperçu isolé du projet" src={src} sandbox="allow-scripts" referrerPolicy="no-referrer"/>
+  </>;
+}
+
 export default function AgentStudio({ projectId, name, historical = false, previewFirst = false, compact = false, visible = true, locked = false,canDeploy=true }: {
   projectId: string; name?: string; historical?: boolean; previewFirst?: boolean; compact?: boolean; visible?: boolean; locked?: boolean;canDeploy?:boolean;
 }) {
@@ -211,6 +249,7 @@ export default function AgentStudio({ projectId, name, historical = false, previ
   }
 
   const refreshConnection = () => { setStarting(false);setRefresh(value => value + 1); };
+  const reloadPreview=()=>{refreshConnection();refreshPreview(n=>n+1);};
   const frozen=locked||busy||active||!connected||agent==='plan'||snapshot?.agent==='plan';
   function sourcesUpdated() {
     refreshConnection();
@@ -342,7 +381,8 @@ export default function AgentStudio({ projectId, name, historical = false, previ
         {tab==='hosting'&&<AgentReleases api={api} snapshot={snapshot} locked={locked||!!syncError||active||dirty||busy||publication.busy} publication={canDeploy&&!compact?publication:undefined}/>}
         {tab === 'code' && (snapshot ? <FileExplorer api={api} online={!syncError} refresh={snapshot.revision??0} locked={frozen} onSaved={sourcesUpdated} onDirty={setDirty}/> : <p className="agent-workbench-empty muted">Les fichiers apparaîtront ici dès la première écriture de l’agent.</p>)}
         {(tab === 'preview' || tab==='activity' && !compact) && <section className="agent-workbench-pane builder-preview" aria-labelledby="agent-preview-title"><h2 id="agent-preview-title">Aperçu du projet</h2>
-          {snapshot?.preview && !syncError ? <><div className="builder-preview-toolbar"><div><button type="button" className="button quiet" aria-pressed={!mobile} onClick={()=>setMobile(false)}>Bureau</button><button type="button" className="button quiet" aria-pressed={mobile} onClick={()=>setMobile(true)}>Mobile</button><button type="button" className="icon-button" aria-label="Recharger l’aperçu" onClick={()=>refreshPreview(n=>n+1)}><RefreshCw size={16}/></button></div><a className="button secondary" href={snapshot.preview} target="_blank" rel="noopener noreferrer">Ouvrir dans le navigateur <ArrowUpRight size={16}/></a></div><iframe key={previewKey} className={mobile?'builder-handset':undefined} title="Aperçu isolé du projet" src={snapshot.preview} sandbox="allow-scripts" referrerPolicy="no-referrer"/></>
+          {snapshot?.preview && !syncError ? <><div className="builder-preview-toolbar"><div><button type="button" className="button quiet" aria-pressed={!mobile} onClick={()=>setMobile(false)}>Bureau</button><button type="button" className="button quiet" aria-pressed={mobile} onClick={()=>setMobile(true)}>Mobile</button><button type="button" className="icon-button" aria-label="Recharger l’aperçu" onClick={reloadPreview}><RefreshCw size={16}/></button></div><a className="button secondary" href={snapshot.preview} target="_blank" rel="noopener noreferrer">Ouvrir dans le navigateur <ArrowUpRight size={16}/></a></div>
+            <PreviewFrame key={`${previewKey}:${snapshot.preview}`} src={snapshot.preview} mobile={mobile} reload={reloadPreview}/></>
             : <div className="agent-workbench-empty muted"><Eye size={24}/><strong>{syncError?'Aperçu indisponible':active&&snapshot?progressText(snapshot):'Votre aperçu apparaîtra ici'}</strong><p>{active?'Il s’affichera automatiquement, sans actualiser la page.':'Retrouvez les demandes et les réponses dans Activité.'}</p><button type="button" className="button secondary" onClick={()=>setTab('activity')}>Voir la discussion</button>{historical && <a className="button secondary" href={`/editor/${projectId}?mode=preview`} target="_blank" rel="noopener noreferrer">Voir le brouillon enregistré <ArrowUpRight size={16}/></a>}</div>}</section>}
     </div>
     {archives && <HistoricalConversations api={legacy} close={()=>setArchives(false)}/>}

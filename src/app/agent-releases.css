@@ -13,6 +13,8 @@
 .version-detail time{color:var(--studio-muted);font-size:.76rem}.version-detail li{font-size:.8rem;gap:5px}
 .version-detail li svg:last-child{color:light-dark(#156941,#82edc1)}
 .builder-preview-toolbar{margin-bottom:12px}.builder-preview-toolbar div{gap:4px}
+.preview-recovery{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px;margin-bottom:12px;border-radius:10px;background:var(--studio-soft)}
+.preview-recovery p{flex:1 1 18rem;margin:0;line-height:1.5}
 .builder-preview-toolbar [aria-pressed=true]{background:var(--studio-soft);border:1px solid var(--studio-control)}
 .agent-workbench-pane .builder-handset{width:min(390px,100%);height: min(78dvh,844px);align-self:center}
 .build-tracker{font-size:.84rem;line-height:1.4;overflow-wrap:anywhere}.build-tracker[data-phase=failed]{border-color:light-dark(#b64245,#f49fa1)}
