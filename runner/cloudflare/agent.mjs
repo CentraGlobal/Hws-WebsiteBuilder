@@ -2,7 +2,7 @@ import {DurableObject,WorkerEntrypoint} from 'cloudflare:workers';
 import {Buffer} from 'node:buffer';
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
-import {abortDecision,automationPrompt,automationSnapshot,conversationCursor,retryCompilation,retryInference,sourceChange,workspacePath} from '../../src/site/automation.ts';
+import {abortDecision,automationPrompt,automationSnapshot,conversationCursor,publicationIssue,retryCompilation,retryInference,sourceChange,workspacePath} from '../../src/site/automation.ts';
 import {json,readJson,HttpError} from '../../src/edge/http.ts';
 import {inferenceResponse} from '../inference.ts';
 import {requestStep} from '../chat-transport.ts';
@@ -11,7 +11,8 @@ import {contextPolicy,limitedList} from '../context-policy.mjs';
 import {annotationFields} from '../project-memory.mjs';
 import {knowledge,systemContext,visibleOutputAllowed,maskGuideNames} from '../profiles.mjs';
 import {projectStore} from './storage.mjs';
-import {compile,download,imageResponse,inspectSelected,newTicket,prefix,previewIndex,saveImage,saveBinary,servePreview} from './versions.mjs';
+import {compile,download,imageResponse,inspectSelected,newTicket,prefix,previewIndex,saveImage,saveBinary,servePreview,sourceFiles} from './versions.mjs';
+import {githubApp,pushSiteSnapshot,repositoryEligibility,siteOrganizationId} from '../site-repositories.mjs';
 import {journey,comparison} from '../kit-contract.mjs';
 import {isolatedTask} from './kit.ts';
 import {mime,assetPath} from '../sandbox/assets.mjs';
@@ -156,7 +157,10 @@ export class CloudProject extends DurableObject {
     const preview=s.selected?this.env.PREVIEW_ORIGIN+prefix(this.address,s.ticket):undefined;
     const work=s.work?.turn===s.turn?s.work:undefined;
     const progress=work&&work.mission.intent!=='advice'?{total:work.checks.length,verified:s.review?.revision===s.version?work.checks.filter(c=>c.status==='verified').length:0}:undefined;
-    return json(automationSnapshot.parse({...s,revision:s.version,permissions:[],preview,progress}));
+    const repo=this.env.HWS_REPO_SYNC==='1'?this.store.get('publication-repository'):null;
+    const eligibility=repositoryEligibility(this.env,s,repo);
+    const repository=eligibility==='eligible'?(s.selected&&repo?.synced===s.selected&&s.build?.revision===s.version?'synced':'pending'):eligibility;
+    return json(automationSnapshot.parse({...s,repository,revision:s.version,permissions:[],preview,progress}));
   }
   async fetch(req){
     const url=new URL(req.url);
@@ -205,6 +209,18 @@ export class CloudProject extends DurableObject {
     const create=req.method==='PUT'&&!op;
     if(!create&&req.method!=='POST')fail(404);
     if(!s&&!create)fail(404);
+    // Private RPC only: neither a public workspace route nor a model tool.
+    if(op==='sync-release'){
+      const {rid,operation}=z.strictObject({rid:z.uuid(),operation:z.uuid()}).parse(input);
+      if(repositoryEligibility(this.env,s,store.get('publication-repository'))!=='eligible')fail(403);
+      if(publicationIssue(await this.snapshot(s).json(),rid,true))fail(409);
+      const guard=async()=>await this.env.STUDIO_ACCESS.canSync({...identity(s),rid,operation})===true;
+      if(!await guard())fail(403);
+      const authorize=githubApp({appId:this.env.HWS_GITHUB_APP_ID,installationId:this.env.HWS_GITHUB_INSTALLATION_ID,privateKey:this.env.HWS_GITHUB_APP_KEY});
+      const files=await sourceFiles(this.env.PRIVATE_FILES,s,store.get('files')??[]);
+      return json(await pushSiteSnapshot({...identity(s),rid,revision:s.version,files,store,authorize,guard,
+        allowed:visibleOutputAllowed(await this.profile(s.guideVersion))}));
+    }
     if(op==='abort'){
       const {runId}=abortDecision.parse(input);if(!runId||runId!==s.runId||!active(s))fail(409);
       this.controller?.abort();this.finish(s,'failed','Travail arrêté.');return accepted();
@@ -216,7 +232,8 @@ export class CloudProject extends DurableObject {
       const receipt=store.receipt(item.requestId);
       if(receipt){if(receipt!==hash)fail(409);return accepted();}
       if(active(s)||create&&s||!create&&item.expectedTurn!==s.turn||retry&&(!s.canRetry||item.revision!==s.version))fail(409);
-      const next=s??{id,scope,turn:0,version:0,steps:[],versions:[],conversationSize:0,messages:[]};
+      const next=s??{id,scope,turn:0,version:0,steps:[],versions:[],conversationSize:0,messages:[],
+        repositoryEligible:!item.historical&&this.env.HWS_REPO_SYNC==='1',repositoryOrganizationId:siteOrganizationId};
       if(!await this.allowed(next))fail(403);
       const catalog=await this.catalog(),selected=catalog.models.find(m=>m.id===(item.model??s?.model));
       const agent=item.agent??s?.agent??'build';
@@ -435,6 +452,7 @@ export class CloudProject extends DurableObject {
           s.versions=[job.candidate,...s.versions].slice(0,6);s.selected=job.candidate.rid;s.ticket=newTicket();
           s.build={phase:'ready',revision:s.version,detail:'Aperçu vérifié sur mobile et ordinateur'};
           s.checkedViews=job.views;
+          s.verifiedRelease=s.selected;
         }
         const content=maskGuideNames(text).slice(0,18000);
         s.messages=[...s.messages.slice(-7),{role:'assistant',content}];

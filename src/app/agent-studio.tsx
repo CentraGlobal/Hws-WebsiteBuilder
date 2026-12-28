@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import {AgentDeploy} from './agent-deploy';
+import {usePublication} from './agent-deploy';
 import {Undo2,Code2,ChevronRight,Paperclip,RotateCcw,Info} from 'lucide-react';
 import { ArrowLeft, ArrowUp, ArrowUpRight, Braces, Eye, FileText, Folder, History, RefreshCw, Sparkles, Square, Terminal } from 'lucide-react';
 import type { AutomationFile, AutomationTree, RuntimeCapabilities } from '../site/automation';
@@ -11,13 +11,13 @@ import type {AgentId} from '../site/automation';
 import {Dialog} from './components';
 import { AppearanceControl } from './appearance';
 import { agentCatalog, ModelPicker } from './model-picker';
-import { Brand, StudioFooter } from './studio-identity';
+import { Brand } from './studio-identity';
 import './agent-studio.css';
 
 type Api = ReturnType<typeof automationApi>;
 const AgentCode=lazy(()=>import('./agent-code'));
 type Snapshot = Awaited<ReturnType<Api['snapshot']>>;
-const tabs = [['activity', 'Activité', Terminal], ['code', 'Fichiers', Braces], ['preview', 'Aperçu', Eye], ['hosting','Versions',History]] as const;
+const tabs = [['activity', 'Activité', Terminal], ['code', 'Fichiers', Braces], ['hosting','Versions',History]] as const;
 const runLabel = { idle: 'Disponible', queued: 'Demande reçue', running: 'Travail en cours', paused: 'En pause', failed: 'Travail interrompu' } as const;
 function progressText(site:Snapshot){
   if(site.state!=='running'&&site.state!=='queued')return runLabel[site.state];
@@ -71,7 +71,7 @@ export default function AgentStudio({ projectId, name, historical = false, previ
   const [mobile,setMobile]=useState(false);
   const [previewKey,refreshPreview]=useState(0);
   const [retry,setRetry]=useState<{script:string;revision:number}>();
-  const [tab, setTab] = useState<typeof tabs[number][0]>(previewFirst ? 'preview' : 'activity');
+  const [tab, setTab] = useState<typeof tabs[number][0] | 'preview'>(previewFirst ? 'preview' : 'activity');
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [capabilities, setCapabilities] = useState<RuntimeCapabilities>();
   const [catalogError, setCatalogError] = useState('');
@@ -82,7 +82,6 @@ export default function AgentStudio({ projectId, name, historical = false, previ
   const [dirty,setDirty]=useState(false);
   const [restore,setRestore]=useState<number>();
   const [showTools,setShowTools]=useState(false);
-  const [deliveryKey,setDeliveryKey]=useState(0);
   const [model, setModel] = useState('');
   const [agentChoice,chooseAgent]=useState<AgentId>();
   const draftKey = `hws-runtime-draft:${draftScope()}${projectId}`;
@@ -153,6 +152,7 @@ export default function AgentStudio({ projectId, name, historical = false, previ
   },[projectId,busy]);
 
   const connected = !!snapshot && !syncError;
+  const publication=usePublication(api,snapshot,connected&&!compact&&canDeploy,locked||!connected||busy||active||dirty);
   useEffect(() => {
     if (!visible || !connected) return;
     const controller = new AbortController();
@@ -264,11 +264,14 @@ export default function AgentStudio({ projectId, name, historical = false, previ
     {catalogError && <p className="small muted">Catalogue du projet : {catalogError}</p>}
     {capabilities?.catalogOnly&&<p className="small muted">Cloudflare : génération désactivée en préproduction.</p>}
   </form>;
-  const navigation = <nav aria-label={compact ? 'Vues du terminal' : 'Mon site'} className="agent-workbench-nav">{tabs.map(([key,label,Icon]) => <button key={key} type="button" aria-pressed={tab===key} onClick={() => {setTab(key);if(key==='activity')promptInput.current?.focus();}}><Icon size={17}/>{label}</button>)}</nav>;
+  const navigation = <nav aria-label={compact ? 'Vues du terminal' : 'Mon site'} className="agent-workbench-nav">{tabs.map(([key,label,Icon]) => <button key={key} type="button" aria-pressed={tab===key||(tab==='preview'&&key==='activity')} onClick={() => {setTab(key);if(key==='activity')promptInput.current?.focus();}}><Icon size={17}/>{label}</button>)}</nav>;
   const content = <div className="builder-layout" data-tab={tab}>
     <section className="builder-conversation" aria-label={compact ? 'Session IA' : 'Terminal de l’agent'}>
-      {!compact && <div className="builder-caption"><Sparkles size={17}/> AI Builder
-        <button type="button" className="icon-button toggle-journal" title="Journal technique" aria-label="Journal" aria-pressed={showTools} onClick={()=>setShowTools(value=>!value)}><Terminal size={18}/></button></div>}
+      <div className="builder-caption">
+        {!compact&&<><Sparkles size={17}/> AI Builder</>}
+        <button type="button" className="icon-button open-preview" aria-label="Voir l’aperçu" title="Voir l’aperçu" onClick={()=>setTab('preview')}><Eye size={18}/></button>
+        {!compact&&<button type="button" className="icon-button toggle-journal" title="Journal technique" aria-label="Journal" aria-pressed={showTools} onClick={()=>setShowTools(value=>!value)}><Terminal size={18}/></button>}
+      </div>
       {syncError && <div className="agent-connection-state" role="status">
         <strong>{syncError.status === 404 ? 'Discussion introuvable' : 'Connexion au Studio interrompue'}</strong>
         <p>{syncError.status === 404 && (compact || historical) ? 'Le service répond, mais aucune session n’est reliée à ce projet. Le brouillon n’est pas importé automatiquement.' : syncError.message}</p>
@@ -336,11 +339,11 @@ export default function AgentStudio({ projectId, name, historical = false, previ
           })}>Restaurer le brouillon</button>
           {actionError&&<p role="alert">{actionError}</p>}
         </Dialog>}
-        {tab==='hosting'&&<AgentReleases key={deliveryKey} api={api} snapshot={snapshot} locked={locked||!!syncError||active}/>}
+        {tab==='hosting'&&<AgentReleases api={api} snapshot={snapshot} locked={locked||!!syncError||active||dirty||busy||publication.busy} publication={canDeploy&&!compact?publication:undefined}/>}
         {tab === 'code' && (snapshot ? <FileExplorer api={api} online={!syncError} refresh={snapshot.revision??0} locked={frozen} onSaved={sourcesUpdated} onDirty={setDirty}/> : <p className="agent-workbench-empty muted">Les fichiers apparaîtront ici dès la première écriture de l’agent.</p>)}
         {(tab === 'preview' || tab==='activity' && !compact) && <section className="agent-workbench-pane builder-preview" aria-labelledby="agent-preview-title"><h2 id="agent-preview-title">Aperçu du projet</h2>
           {snapshot?.preview && !syncError ? <><div className="builder-preview-toolbar"><div><button type="button" className="button quiet" aria-pressed={!mobile} onClick={()=>setMobile(false)}>Bureau</button><button type="button" className="button quiet" aria-pressed={mobile} onClick={()=>setMobile(true)}>Mobile</button><button type="button" className="icon-button" aria-label="Recharger l’aperçu" onClick={()=>refreshPreview(n=>n+1)}><RefreshCw size={16}/></button></div><a className="button secondary" href={snapshot.preview} target="_blank" rel="noopener noreferrer">Ouvrir dans le navigateur <ArrowUpRight size={16}/></a></div><iframe key={previewKey} className={mobile?'builder-handset':undefined} title="Aperçu isolé du projet" src={snapshot.preview} sandbox="allow-scripts" referrerPolicy="no-referrer"/></>
-            : <div className="agent-workbench-empty muted"><Eye size={24}/><strong>{syncError?'Aperçu indisponible':active&&snapshot?progressText(snapshot):'Votre aperçu apparaîtra ici'}</strong><p>{active?'Il s’affichera automatiquement, sans actualiser la page.':'Retrouvez les demandes et les réponses dans Discussion.'}</p><button type="button" className="button secondary" onClick={()=>setTab('activity')}>Voir la discussion</button>{historical && <a className="button secondary" href={`/editor/${projectId}?mode=preview`} target="_blank" rel="noopener noreferrer">Voir le brouillon enregistré <ArrowUpRight size={16}/></a>}</div>}</section>}
+            : <div className="agent-workbench-empty muted"><Eye size={24}/><strong>{syncError?'Aperçu indisponible':active&&snapshot?progressText(snapshot):'Votre aperçu apparaîtra ici'}</strong><p>{active?'Il s’affichera automatiquement, sans actualiser la page.':'Retrouvez les demandes et les réponses dans Activité.'}</p><button type="button" className="button secondary" onClick={()=>setTab('activity')}>Voir la discussion</button>{historical && <a className="button secondary" href={`/editor/${projectId}?mode=preview`} target="_blank" rel="noopener noreferrer">Voir le brouillon enregistré <ArrowUpRight size={16}/></a>}</div>}</section>}
     </div>
     {archives && <HistoricalConversations api={legacy} close={()=>setArchives(false)}/>}
     {historyOpen&&<Conversation api={api} size={snapshot?.conversationSize} close={()=>setHistoryOpen(false)}/>}
@@ -355,11 +358,10 @@ export default function AgentStudio({ projectId, name, historical = false, previ
     <header className="agent-workbench-head"><a className="icon-button" href="/" aria-label="Retour aux projets"><ArrowLeft size={19}/></a><Brand/>
       <div className="agent-workbench-title"><small>Sites web / AI Builder</small><h1>{snapshot?.name ?? name ?? 'Mon site'}</h1></div>
       {navigation}<AppearanceControl/>
-      <button type="button" className="icon-button" aria-label="Vérifier la connexion du service d’agents" onClick={refreshConnection}><RefreshCw size={17}/></button>
-      {canDeploy?<AgentDeploy api={api} snapshot={snapshot} disabled={locked||!connected||busy||active||dirty} refresh={()=>setDeliveryKey(n=>n+1)}/>:<span className="small muted">{locked?'Lecture seule':'Édition'}</span>}
+      <button type="button" className="icon-button" aria-label="Vérifier la connexion du service d’agents" title="Actualiser l’état du projet et vérifier la connexion au moteur" onClick={refreshConnection}><RefreshCw size={17}/></button>
+      {canDeploy?publication.controls:<span className="small muted">{locked?'Lecture seule':'Édition'}</span>}
     </header>
     <main className="agent-workbench-main" id="workspace-content">{content}</main>
-    <StudioFooter/>
   </div>;
 }
 

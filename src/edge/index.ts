@@ -24,6 +24,8 @@ import { renderThumbnail } from './thumbnail';
 import type { ImageProfile } from '../site/media';
 import { automationProject, automationPrompt, publicationDecision, type AutomationAvailability, type AutomationCard, type ProjectKind } from '../site/automation';
 import { changeHosting, deliverSite, hostingStatus } from './hosting';
+import { Deployments } from './deployment';
+import {demoKey,demoOrigin,demoRequest} from './demo-site';
 import { requestFingerprint } from '../site/agent';
 import { AgentRuntime, placementFor, type AutomationEnv } from './automation';
 import {storeMessages} from './conversations';
@@ -37,6 +39,14 @@ const mediaRoute = new RegExp(`^/api/media/(${tokenPattern})(?:/(480))?$`);
 const revision = z.number().int().nonnegative();
 const projectApi = new RegExp(`^/api/projects/(${tokenPattern})(/.*)?$`);
 const deliveryHost = new RegExp(`^(${tokenPattern})\\.(.+)$`);
+function channelOrigin(env:Env,id:string,host:string,zone:string,port=''){
+  if(zone==='localhost')return `http://${host}.localhost:${port}`;
+  if(host===demoKey(id)){
+    if(env.HWS_DEMO_PROJECT!==id)throw new HttpError(403,'Adresse de démonstration désactivée.');
+    return demoOrigin;
+  }
+  return `https://${host}.${zone}`;
+}
 function deliveryZone(env:Env) {
   if(env.HWS_STUDIO_ONLY==='1')return;
   if(env.DEMO_MODE==='1' && env.HWS_RUNTIME!=='authenticated') return 'localhost';
@@ -324,6 +334,22 @@ type Intent = { charge: Charge; nonce: string; until: number; url?: string };
 const availableProjectRoutes = new Set(['/workspace', '/draft', '/publish', '/publication', '/media', '/source', '/versions', '/review', '/build', '/build/retry', '/vision']);
 
 export class ProjectDirectory extends DurableObject<Env> {
+  private get deployments(){return new Deployments(this.ctx.storage);}
+  private target(id:string){
+    const store=this.ctx.storage.kv;
+    const item=store.get<DirectoryEntry[]>('projects')?.find(p=>p.id===id);
+    const host=store.get<string>(`channel:${id}`),zone=deliveryZone(this.env);
+    if(!item?.automation||!host||!zone||zone==='localhost'||!this.env.PUBLIC_FILES)return;
+    const scope=this.ctx.id.toString();
+    if(host===demoKey(id)&&this.env.HWS_DEMO_PROJECT!==id)return;
+    return {bucket:this.env.PUBLIC_FILES,channel:{project:id,scope,host,origin:channelOrigin(this.env,id,host,zone)},
+      agent:new AgentRuntime(this.env,scope,item.automation.placement),
+      authorized:()=>this.env.HWS_REPO_SYNC==='1'&&this.canDeliver()&&this.canShare(id)};
+  }
+  async alarm(){await this.deployments.alarm(id=>this.target(id));}
+  canSync(project:string,rid:string,operation:string){
+    return !!this.target(project)?.authorized()&&this.deployments.permits(project,rid,operation);
+  }
   private stub(id: string) { return this.env.WORKSPACES.getByName(`${this.ctx.id.toString()}:${id}`); }
   private access(workspace?:string) {
     const access = status(this.ctx.storage.kv, commerceMode(this.env), Date.now());
@@ -509,8 +535,8 @@ export class ProjectDirectory extends DurableObject<Env> {
             const host=store.get<string>(`channel:${id}`);
             const zone=deliveryZone(this.env);
             const agentSite=host&&zone&&this.access().canPublish ? (await hostingStatus(this.env.PUBLIC_FILES,{
-              scope:this.ctx.id.toString(),project:id,host,origin:zone==='localhost'?`http://${host}.localhost:${url.port}`:`https://${host}.${zone}`
-            },false).catch(()=>null))?.url : undefined;
+              scope:this.ctx.id.toString(),project:id,host,origin:channelOrigin(this.env,id,host,zone,url.port)
+            },false).then(head=>this.deployments.status(id,head)).catch(()=>null))?.url : undefined;
             if (automation) {
               const { name, createdAt, provisioned } = automation;
               return { id, archived, summary: null, agentSite, automation: { name, createdAt, provisioned } };
@@ -532,6 +558,7 @@ export class ProjectDirectory extends DurableObject<Env> {
     if(this.env.HWS_STUDIO_ONLY==='1'&&['/publish','/publication','/automation/hosting'].includes(path)&&request.method!=='GET')throw new HttpError(403,'La publication est désactivée en préproduction.');
     const item = (store.get<DirectoryEntry[]>('projects') ?? []).find(entry => entry.id === id);
     if (!item) throw new HttpError(404, 'Projet introuvable.');
+    if(request.method!=='GET'&&path!=='/automation/hosting'&&this.deployments.active(id))throw new HttpError(409,'Publication en cours. Patientez avant de modifier le projet.');
     if (commerceMode(this.env) && !['GET', 'HEAD'].includes(request.method) && path!=='/automation/abort' && !(path === '/publication' && request.method === 'DELETE')) {
       const access = this.ctx.storage.transactionSync(() => this.access());
       if (path === '/publish' && !access.canPublish) throw new HttpError(402, 'La publication nécessite un abonnement d’hébergement actif. L’aperçu reste disponible.');
@@ -550,18 +577,29 @@ export class ProjectDirectory extends DurableObject<Env> {
     if (path==='/automation/hosting') {
       const zone=deliveryZone(this.env);
       const owner=zone==='localhost'&&this.env.HWS_ACCOUNTS!=='1'||request.headers.get('X-HWS-Trusted-Role')==='owner';
-      const canPublish=()=>!!zone&&owner&&this.access().canPublish;
+      const blockedReason=this.env.HWS_STUDIO_ONLY==='1'?'La publication publique est désactivée sur ce Studio de préproduction.'
+        :!owner?'Seul le propriétaire peut publier.'
+        :!this.access().canPublish?'La publication nécessite une offre d’hébergement active.'
+        :!zone?'Le domaine de diffusion n’est pas encore configuré.'
+        :zone!=='localhost'&&(!item.automation||this.env.HWS_REPO_SYNC!=='1')?'La synchronisation du site doit être configurée par HWS.':undefined;
+      const canPublish=()=>!blockedReason&&this.access().canPublish;
       const hostKey=`channel:${id}`;
       const host=store.get<string>(hostKey);
       if(!zone&&request.method!=='GET')throw new HttpError(503,'Domaine de diffusion non configuré.');
-      if(!zone||!host&&request.method==='GET') return json({canPublish:canPublish(),generation:0,history:[]});
-      const channelHost=host??crypto.randomUUID();
-      const channel={host:channelHost,scope:this.ctx.id.toString(),project:id,origin:zone==='localhost'?`http://${channelHost}.localhost:${url.port}`:`https://${channelHost}.${zone}`};
-      if(request.method==='GET')return json(await hostingStatus(this.env.PUBLIC_FILES,channel,canPublish()));
+      if(!zone||!host&&request.method==='GET') return json({canPublish:canPublish(),blockedReason,generation:0,history:[]});
+      const channelHost=host??(zone!=='localhost'&&this.env.HWS_DEMO_PROJECT===id?demoKey(id):crypto.randomUUID());
+      const channel={host:channelHost,scope:this.ctx.id.toString(),project:id,origin:channelOrigin(this.env,id,channelHost,zone,url.port)};
+      if(request.method==='GET')return json({...this.deployments.status(id,await hostingStatus(this.env.PUBLIC_FILES,channel,canPublish())),blockedReason});
       if(request.method!=='POST'||!canPublish())throw new HttpError(403,'Seul le propriétaire d’une offre active peut publier.');
       const input=publicationDecision.parse(await readJson(request,1024));
       if(!host&&store.get(hostKey))throw new HttpError(409,'Actualisez avant de publier.');
       if(!host)store.put(hostKey,channelHost);
+      if(input.action==='publish'&&zone!=='localhost'){
+        const target=this.target(id);
+        if(!target)throw new HttpError(503,'Service de publication indisponible.');
+        return json(await this.deployments.start(target,input),202);
+      }
+      if(this.deployments.active(id))throw new HttpError(409,'Publication en cours.');
       return json(await changeHosting(this.env.PUBLIC_FILES,channel,runtime,input,()=>canPublish()&&
         (store.get<DirectoryEntry[]>('projects')??[]).some(row=>row.id===id&&!row.archived)));
     }
@@ -668,7 +706,19 @@ function agentAccess(env:Env,value:unknown) {
   const input=accessRequest.parse(value);
   return env.PROJECT_DIRECTORIES.get(env.PROJECT_DIRECTORIES.idFromString(input.scope)).canRunAgent(input.project);
 }
+export class DemoDelivery extends WorkerEntrypoint<Env> {
+  async fetch(request:Request){
+    const clean=demoRequest(request),id=this.env.HWS_DEMO_PROJECT;
+    const allowed=publicAccountCheck(this.env);
+    if(!clean||!id||!z.uuid().safeParse(id).success||!allowed||!liveRuntime(this.env)?.published||!deliveryZone(this.env))return closed();
+    return deliverSite(this.env.PUBLIC_FILES,clean,demoKey(id),allowed,false,id).catch(()=>closed());
+  }
+}
 export class AgentAccess extends WorkerEntrypoint<Env> {
+  canSync(value:unknown){
+    const {scope,project,rid,operation}=accessRequest.extend({rid:z.uuid(),operation:z.uuid()}).parse(value);
+    return this.env.PROJECT_DIRECTORIES.get(this.env.PROJECT_DIRECTORIES.idFromString(scope)).canSync(project,rid,operation);
+  }
   allowed(input:z.infer<typeof accessRequest>){return agentAccess(this.env,input);}
   async appendMessages(rows:unknown) {
     if(!this.env.HWS_CONVERSATIONS)throw new Error('D1 indisponible');

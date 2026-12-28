@@ -64,13 +64,17 @@ export const artifactVersion=z.object({rid:z.uuid(),revision:z.number().int().no
 export type ArtifactVersion=z.infer<typeof artifactVersion>;
 export const publicationDecision=z.strictObject({action:z.enum(['publish','rollback','offline']),rid:z.uuid(),generation:z.number().int().nonnegative()});
 export type PublicationDecision=z.infer<typeof publicationDecision>;
-export type HostingStatus={canPublish:boolean;generation:number;url?:string;current?:string;history:ArtifactVersion[]};
+export type DeploymentPhase='checking'|'saving'|'deploying'|'verifying'|'online'|'failed';
+export type DeploymentStatus={id:string;rid:string;phase:DeploymentPhase};
+export const deploying=(job?:DeploymentStatus)=>!!job&&job.phase!=='online'&&job.phase!=='failed';
+export type HostingStatus={canPublish:boolean;generation:number;url?:string;current?:string;history:ArtifactVersion[];deployment?:DeploymentStatus;blockedReason?:string};
 export const automationSnapshot = z.object({
   turn:z.int().nonnegative().optional(),runId:z.uuid().optional(),conversationSize:z.int().nonnegative().optional(),
   review:z.object({revision:z.int().nonnegative(),decision:z.enum(['verified','missing_input','fix','incomplete']),checks:z.int().nonnegative()}).optional(),
   imagesAdded:z.boolean().optional(),
   previousRevision:z.int().nonnegative().optional(),
   canRetry:z.boolean().optional(),
+  verifiedRelease:z.uuid().optional(),
   progress:z.object({total:z.int().min(1).max(40),verified:z.int().min(0).max(40)}).optional(),
   retryAt:z.int().positive().optional(),
   repository:z.enum(['blocked','synced','pending','retrying']).optional(),
@@ -89,6 +93,21 @@ export const automationSnapshot = z.object({
   preview: z.string().max(500).optional(), error: text(300).optional(), retryPrompt:prompt.optional(),
 });
 export type AutomationSnapshot = z.infer<typeof automationSnapshot>;
+
+// A later quota refusal is independent of a completed review. Never infer a
+// successful review from a screenshot, a ready build or a matching title.
+export function publicationIssue(s:AutomationSnapshot,rid:string,requireReview:boolean){
+  const version=s.versions?.find(v=>v.rid===rid);
+  if(!version||s.selected!==rid||s.revision!==version.revision)return 'Les fichiers ont changé ou aucun aperçu à jour n’est disponible.';
+  const quota=s.state==='paused'&&s.pauseReason==='quota'&&s.calls===0&&s.verifiedRelease===rid;
+  if(s.state!=='idle'&&!quota)return s.pauseReason==='quota'
+    ? 'La dernière demande IA a atteint sa limite. Une validation complète de cette version est nécessaire.'
+    : 'Le travail sur ce brouillon n’est pas terminé.';
+  if(s.build?.phase!=='ready'||s.build.revision!==version.revision)return 'La compilation de cette version doit être terminée.';
+  if((requireReview||quota)&&(s.review?.decision!=='verified'||s.review.revision!==version.revision||!s.review.checks||
+    (s.progress&&s.progress.verified!==s.progress.total)))return 'La revue de cette version est incomplète.';
+  if(![390,1440].every(width=>version.checks?.some(v=>v.width===width&&!v.overflow&&v.h1===1&&v.title.trim()&&v.lang.trim())))return 'La version doit réussir les contrôles sur téléphone et ordinateur.';
+}
 export const automationReceipt = z.object({ accepted: z.literal(true) });
 export const retryCompilation=z.strictObject({revision:z.number().int().nonnegative(),directory:z.string().max(120).regex(/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/),script:z.string().min(1).max(220)});
 export type RetryCompilation=z.infer<typeof retryCompilation>;

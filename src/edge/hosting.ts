@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/workers-types" />
 import {z} from 'zod';
-import {artifactVersion, workspacePath, type ArtifactVersion, type HostingStatus, type PublicationDecision} from '../site/automation';
-import {HttpError,readBytes} from './http';
+import {artifactVersion, publicationIssue, workspacePath, type ArtifactVersion, type AutomationSnapshot, type HostingStatus, type PublicationDecision} from '../site/automation.ts';
+import {HttpError,readBytes} from './http.ts';
 import type {AgentRuntime} from './automation';
 
 const types:Record<string,string>={html:'text/html',htm:'text/html',css:'text/css',js:'text/javascript',mjs:'text/javascript',json:'application/json',xml:'application/xml',txt:'text/plain',
@@ -50,8 +50,34 @@ export async function hostingStatus(bucket:R2Bucket,c:Channel,canPublish:boolean
   return {canPublish,generation:head.generation,current:head.current,history:head.history,...(head.current?{url:c.origin+'/'}:{})};
 }
 
+export function checkedVersion(snap:AutomationSnapshot,rid:string,requireReview:boolean) {
+  const issue=publicationIssue(snap,rid,requireReview);
+  if(issue)throw new HttpError(422,issue);
+  return snap.versions!.find(v=>v.rid===rid)!;
+}
+
+export type Verification={previous:Head;homepage:string};
+// Also used by the alarm after a restart between the pointer write and the public GET.
+export async function verifyActivation(bucket:R2Bucket,c:Channel,rid:string,{previous,homepage}:Verification,authorized:()=>boolean) {
+  const {head,etag}=await load(bucket,c);
+  if(!etag||head.current!==rid||head.generation!==previous.generation-1)throw conflict();
+  try {
+    if(!authorized())throw conflict();
+    const request=new Request(c.origin+'/',{redirect:'error',signal:AbortSignal.timeout(12000),headers:{'Cache-Control':'no-cache'}});
+    const check=new URL(c.origin).hostname.endsWith('.localhost')?await deliverSite(bucket,request,c.host,async scope=>scope===c.scope&&authorized(),true):await fetch(request);
+    if(check.status!==200||check.headers.get('X-HWS-Release')!==rid||await digest(await readBytes(check,4000000))!==homepage||!authorized())throw conflict();
+  } catch {
+    // Never undo someone else's newer release during a failed health check.
+    if(!await bucket.put(pointer(c.host),JSON.stringify(previous),{onlyIf:{etagMatches:etag}}))throw conflict();
+    throw new HttpError(502,'Vérification de la page en ligne impossible. L’état précédent a été rétabli.');
+  }
+  const status=await hostingStatus(bucket,c,true);
+  if(status.current!==rid||status.generation!==head.generation)throw conflict();
+  return status;
+}
+
 /** Upload once, then atomically switch the channel. An interrupted transfer cannot replace an active release. */
-export async function changeHosting(bucket:R2Bucket,c:Channel,agent:AgentRuntime,input:PublicationDecision,authorized:()=>boolean) {
+export async function changeHosting(bucket:R2Bucket,c:Channel,agent:AgentRuntime,input:PublicationDecision,authorized:()=>boolean,beforeSwitch?:(value:Verification)=>void) {
   const {head,etag}=await load(bucket,c);
   const previous={...head,generation:head.generation+2};
   const local=new URL(c.origin).hostname.endsWith('.localhost');
@@ -66,11 +92,7 @@ export async function changeHosting(bucket:R2Bucket,c:Channel,agent:AgentRuntime
     if(action==='publish') {
       const snap=await agent.snapshot(c.project);
       if((!local||snap.repository)&&snap.repository!=='synced')throw new HttpError(409,'La synchronisation du dépôt privé doit être terminée avant le déploiement.');
-      const version=snap.versions?.find(v=>v.rid===rid);
-      if(!version||snap.selected!==rid||snap.state!=='idle'||snap.revision!==version.revision||snap.build?.phase!=='ready'||
-         ![390,1440].every(width=>version.checks.some(test=>test.width===width&&!test.overflow&&test.h1===1&&!!test.title.trim()&&!!test.lang.trim()))) {
-        throw new HttpError(422,'Publiez uniquement une version à jour, vérifiée sur mobile et ordinateur avec titre, langue et H1 unique.');
-      }
+      const version=checkedVersion(snap,rid,!local);
       const {index,content}=await checkPackage(await agent.artifact(c.project,rid),version);
       homepage=index.entries.find(file=>file.path==='index.html')!.digest;
       const checksum=await digest(content);
@@ -80,7 +102,7 @@ export async function changeHosting(bucket:R2Bucket,c:Channel,agent:AgentRuntime
       const stored=await bucket.put(key+'.json',encoded,{onlyIf:{etagDoesNotMatch:'*'}});
       if(!stored && await (await bucket.get(key+'.json'))?.text()!==encoded) throw conflict();
       const latest=await agent.snapshot(c.project);
-      if(latest.selected!==rid||latest.revision!==version.revision||latest.state!=='idle'||latest.build?.phase!=='ready'||latest.repository!==snap.repository)throw conflict();
+      if(checkedVersion(latest,rid,!local).revision!==version.revision||latest.repository!==snap.repository)throw conflict();
       head.history=[version,...head.history.filter(v=>v.rid!==rid)].slice(0,6);
     } else {
       if(!head.history.some(row=>row.rid===rid)||!await bucket.head(key)||!await bucket.head(key+'.json')) throw new HttpError(404,'Version de restauration introuvable.');
@@ -90,28 +112,19 @@ export async function changeHosting(bucket:R2Bucket,c:Channel,agent:AgentRuntime
   }
   if(!authorized()) throw new HttpError(403,'L’autorisation de diffusion a changé.');
   head.generation++;
+  if(homepage)beforeSwitch?.({previous,homepage});
   const switched=await bucket.put(pointer(c.host),JSON.stringify(head),{onlyIf:etag?{etagMatches:etag}:{etagDoesNotMatch:'*'}});
   if(!switched)throw conflict();
-  if(homepage) {
-    try {
-      const request=new Request(c.origin+'/',{redirect:'error',signal:AbortSignal.timeout(12000),headers:{'Cache-Control':'no-cache'}});
-      const check=local?await deliverSite(bucket,request,c.host,async scope=>scope===c.scope&&authorized(),true):await fetch(request);
-      if(check.status!==200||check.headers.get('X-HWS-Release')!==rid||await digest(await readBytes(check,4000000))!==homepage)throw conflict();
-    } catch {
-      // Never undo someone else's newer release during a failed health check.
-      if(!await bucket.put(pointer(c.host),JSON.stringify(previous),{onlyIf:{etagMatches:switched.etag}}))throw conflict();
-      throw new HttpError(502,'Vérification de la page en ligne impossible. L’état précédent a été rétabli.');
-    }
-  }
+  if(homepage)return verifyActivation(bucket,c,rid,{previous,homepage},authorized);
   return hostingStatus(bucket,c,true);
 }
 
-export async function deliverSite(bucket:R2Bucket,request:Request,host:string,allowed:(scope:string)=>Promise<boolean>,local:boolean) {
+export async function deliverSite(bucket:R2Bucket,request:Request,host:string,allowed:(scope:string)=>Promise<boolean>,local:boolean,expectedProject?:string) {
   const absent=()=>new Response('Page introuvable.',{status:404,headers:{'Cache-Control':'no-store'}});
   if(!['GET','HEAD'].includes(request.method))return new Response(null,{status:405,headers:{Allow:'GET, HEAD'}});
   const record=await bucket.get(pointer(host));if(!record) return absent();
   const head=headSchema.parse(await record.json());
-  if(!head.current||!await allowed(head.scope))return absent();
+  if(!head.current||expectedProject&&head.project!==expectedProject||!await allowed(head.scope))return absent();
   const key=bundle(host,head.current);
   const table=await bucket.get(key+'.json');if(!table) return absent();
   const index=manifest.parse(await table.json());if(index.rid!==head.current) return absent();

@@ -1,11 +1,13 @@
 /// <reference types="@cloudflare/workers-types" />
-import type { z } from 'zod';
+import { z } from 'zod';
 import {abortDecision,conversationCursor,conversationPage,retryCompilation,retryInference,sourceChange} from '../site/automation';
 import {replicatedPage} from './conversations';
 import { automationFile, automationPrompt, automationReceipt, automationSnapshot, automationTree, permissionDecision, permissionIdPattern, runtimeCapabilities, workspacePath, type AutomationPrompt } from '../site/automation';
 import { HttpError, imageType, json, readBytes, readJson, tokenPattern } from './http';
 
 export type AutomationEnv = {
+  HWS_REPO_SYNC?:string;
+  HWS_DEMO_PROJECT?:string;
   HWS_AGENT_POOL?:string;
   [binding:`HWS_POOL_${string}`]:Pick<Fetcher,'fetch'>|undefined;
   HWS_CONVERSATIONS?:D1Database;
@@ -112,6 +114,9 @@ export class AgentRuntime {
 
   capabilities() { return this.call('/v1/capabilities',runtimeCapabilities); }
   snapshot(id:string) { return this.call(`/v1/workspaces/${id}`,automationSnapshot); }
+  syncRelease(id:string,rid:string,operation:string) {
+    return this.call(`/v1/workspaces/${id}/sync-release`,z.strictObject({done:z.boolean()}),'POST',{rid,operation});
+  }
   async artifact(id:string,rid:string) {
     const result=await this.request(`/v1/workspaces/${id}/artifacts/${rid}`);
     if(result.headers.get('content-type')!=='application/octet-stream') throw new HttpError(502,'Format de version invalide.');

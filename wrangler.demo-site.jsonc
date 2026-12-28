@@ -1,0 +1,9 @@
+{
+  "name": "hws-site-builder-demo-site1",
+  "account_id": "0cc2146a799721aa121edfcc4aa6cd1e",
+  "main": "src/edge/demo-site.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "services": [{"binding":"RELEASE","service":"hws-site-builder","entrypoint":"DemoDelivery"}]
+}

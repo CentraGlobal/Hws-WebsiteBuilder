@@ -107,7 +107,7 @@ test('Studio → service → Docker → Chromium → transfert R2 → deux espac
         const ctx=await safari.newContext({storageState:await a.page.context().storageState(),viewport:{width:390,height:844},hasTouch:true});
         const phone=await ctx.newPage();phone.setDefaultTimeout(12000);
         await phone.goto(a.page.url());
-        await phone.getByRole('button',{name:'Aperçu',exact:true}).tap();
+        await phone.getByRole('button',{name:'Voir l’aperçu',exact:true}).tap();
         const frame=phone.frameLocator('iframe[title="Aperçu isolé du projet"]');
         await frame.locator('#toggle').tap();await frame.locator('#result').waitFor();
       }finally{await safari.close();}
@@ -122,6 +122,8 @@ test('Studio → service → Docker → Chromium → transfert R2 → deux espac
     await a.page.getByRole('button',{name:'Publier cette version',exact:true}).click();
     assert.equal((await hosting(a)).generation,0);
     await a.page.getByRole('button',{name:'Confirmer',exact:true}).click();
+    await a.page.getByRole('dialog').getByText('Site en ligne',{exact:true}).waitFor();
+    await a.page.keyboard.press('Escape');
     await a.page.getByRole('link',{name:'Ouvrir la version diffusée'}).waitFor();
     const live=await hosting(a);assert.equal(live.current,first);
     assert.equal((await (await api(a.page,'/api/projects')).json()).projects[0].agentSite,live.url);
@@ -151,10 +153,12 @@ test('Studio → service → Docker → Chromium → transfert R2 → deux espac
     }
     if(process.env.HWS_QA_DIR) await b.page.screenshot({path:join(process.env.HWS_QA_DIR,'versions-mobile.png'),fullPage:true});
     assert.equal(await b.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-    const popup=b.page.waitForEvent('popup');
     await b.page.getByRole('button',{name:'Publier',exact:true}).tap();
     assert.equal((await hosting(b)).current,undefined);
     await b.page.getByRole('button',{name:'Confirmer la publication'}).tap();
+    await b.page.getByText('Site en ligne',{exact:true}).waitFor();
+    const popup=b.page.waitForEvent('popup');
+    await b.page.getByRole('link',{name:'Ouvrir mon site'}).tap();
     const deployed=await popup;
     await deployed.getByRole('heading',{name:'Beta'}).waitFor({timeout:15000});
     assert.equal(await deployed.evaluate(()=>window.opener===null),true);
@@ -177,7 +181,7 @@ test('Studio → service → Docker → Chromium → transfert R2 → deux espac
     assert.ok(!original.text.includes('abandon'));
     await code.click();await a.page.keyboard.press('ControlOrMeta+a');await a.page.keyboard.insertText(original.text.replace('Alpha','Privé'));
     await button('Sauvegarder').click();await button('Sauvegarder').waitFor({state:'detached'});
-    await button('Aperçu').click();await preview.getByRole('heading',{name:'Privé'}).waitFor({timeout:45000});
+    await button('Activité').click();await preview.getByRole('heading',{name:'Privé'}).waitFor({timeout:45000});
     assert.equal((await state(a)).calls,before.calls);assert.equal((await hosting(a)).current,first);
     assert.equal((await api(a.page,a.base+'/sources',edit)).status(),409);await check(live.url,'Alpha');
     await button('Restaurer l’étape précédente').click();await button('Restaurer le brouillon').click();
@@ -213,7 +217,7 @@ test('Studio → service → Docker → Chromium → transfert R2 → deux espac
         const ctx=await safari.newContext({storageState:await a.page.context().storageState(),viewport:{width:390,height:844},hasTouch:true,reducedMotion:'reduce'});
         const phone=await ctx.newPage();phone.setDefaultTimeout(12000);
         await phone.goto(a.page.url());
-        await phone.getByRole('button',{name:'Aperçu',exact:true}).tap();
+        await phone.getByRole('button',{name:'Voir l’aperçu',exact:true}).tap();
         const frame=phone.frameLocator('iframe[title="Aperçu isolé du projet"]');
         for(const label of ['Test local','Image React']) {
           assert.equal(await frame.getByAltText(label).evaluate(async img=>{await img.decode();return img.naturalWidth;}),64);

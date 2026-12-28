@@ -1,8 +1,26 @@
 # Activation Cloudflare HWS
 
-**Cible Git choisie : `CentraGlobal/Hws-WebsiteBuilder`, branche `main`.** Les mentions d’absence de dépôt plus bas sont historiques. Le guide actuel de préparation Workers Builds est [CLOUDFLARE.md](CLOUDFLARE.md).
+**Dépôt du logiciel SaaS : `CentraGlobal/Hws-WebsiteBuilder`, branche `main`.** Les mentions d’absence de dépôt plus bas sont historiques. Le guide actuel de préparation Workers Builds est [CLOUDFLARE.md](CLOUDFLARE.md).
+
+**Nouveaux sites clients : `HWS-Development` (ID GitHub `225894232`).** Utiliser l’installation de l’application GitHub dédiée dans cette organisation. Le connecteur vérifie le propriétaire de l’installation et du dépôt privé. Une ancienne association n’est jamais transférée automatiquement.
 
 ## Canal AI Builder : prérequis avant ouverture publique
+
+### Sous-domaine de démonstration HWS
+
+La cible `hws-site-builder-demo-site1.imad-0cc.workers.dev` utilise `wrangler.demo-site.jsonc` avec un seul binding en lecture vers `hws-site-builder#DemoDelivery`. Déployer d’abord le Studio de diffusion authentifié, puis ce Worker via Workers Builds. Ne pas le lier au moteur privé ou à l’aperçu. En production uniquement, définir `HWS_DEMO_PROJECT` sur l’UUID du projet autorisé avant l’attribution de son premier canal. Le réglage ne déplace pas un canal existant et ne migre pas un projet de staging. La requête publique est limitée à l’origine exacte, aux méthodes GET et HEAD, et à la version activée du site désigné. `noindex` ne constitue pas un accès privé. Le contrôle de l’offre et la publication explicite restent requis. Vérifier le fonctionnement du consentement et les droits sur les contenus avant activation publique.
+
+### Publication des nouveaux sites : GitHub privé puis Cloudflare
+
+Une confirmation du propriétaire fige l’identifiant de la version sélectionnée et la génération publique attendue. Le Studio de production enregistre l’opération dans `ProjectDirectory`. Son alarme contrôle le paquet, demande au moteur privé de synchroniser les sources, puis transfère l’export déjà compilé vers R2. Le Worker de diffusion sert la version activée. Le déclencheur est la confirmation HWS ; une écriture Git externe ne déclenche pas une publication. Aucun workflow dans un dépôt client ni GitHub Pages. Le déploiement du SaaS via Workers Builds reste indépendant.
+
+Prérequis opérateur pour la production uniquement :
+
+- L’application privée **HWS Studio Site Publisher** (`6432351`) et son installation (`198521769`) sont identifiées dans le connecteur. Si `HWS_GITHUB_APP_ID` ou `HWS_GITHUB_INSTALLATION_ID` sont fournis, ils doivent correspondre. Fournir `HWS_GITHUB_APP_KEY` (PEM) comme secret d’exécution sur le seul Worker moteur privé de production. Ne pas l’ajouter au dépôt, aux variables de build ou à la discussion. Vérifier que l’installation reste sur « Only select repositories ». Le dépôt technique de démarrage est exclu des jetons d’écriture du connecteur. Vérifier sur un nouveau site que GitHub permet à l’installation de gérer le dépôt qu’elle vient de créer. La permission de base attendue de `HWS-Development` est `write`. Les membres de cette organisation héritent de l’écriture sur les dépôts privés. Les clients utilisent leur compte HWS uniquement.
+- Configurer `HWS_REPO_SYNC=1` sur le moteur privé de production et dans la configuration de build du Studio de production. L’éligibilité est enregistrée à la création des nouveaux sites. Pour le seul projet de démonstration HWS créé avant cette activation, déclarer explicitement le même `HWS_DEMO_PROJECT` sur le moteur et le Studio. Cette désignation ne transfère pas les données entre environnements, ne rattache aucun dépôt existant et ne valide pas une version. Contrôler l’identité, les liaisons `StudioAgent` et `AgentAccess`, l’offre active, le bucket de diffusion privé et la zone HTTPS séparée. Le mode Studio seul de préproduction refuse la publication.
+- Après un échec réseau ambigu lors de la création d’un dépôt, vérifier l’association côté opérateur avant toute reprise : pas d’adoption par nom. Après une perte de réponse à l’écriture d’une branche, relire sa tête et comparer au commit attendu. Un changement externe bloque l’écriture. Les reprises automatiques sont bornées. La vérification HTTP teste l’identifiant de version et les octets de l’accueil. En cas d’échec, le retour à l’état précédent utilise une écriture conditionnelle. Une restauration publique ne réécrit pas l’historique Git.
+
+`runner/deployment.test.mjs` utilise des doublures de GitHub, du stockage et de la réponse publique ; `runner/delivery.test.mjs` emploie une diffusion locale. Pour valider à distance, contrôler un nouveau site fictif autorisé, le dépôt privé et son commit, l’adresse publique et la reprise du suivi après réouverture. Aucune donnée d’authentification dans les rapports.
 
 Le code du canal statique est testé avec Workers et R2 **en émulation locale**. Aucun domaine, dépôt, binding distant, compte payant ou déploiement n’est activé par ces tests. L’offre d’essai ne permet toujours pas la diffusion. Le bouton de publication de recette ne doit pas servir à contourner les droits de l’offre.
 

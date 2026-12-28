@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, Check, CloudUpload, History, Monitor, RefreshCw, Smartphone, TriangleAlert } from 'lucide-react';
 import type { ArtifactVersion, AutomationSnapshot, HostingStatus, PublicationDecision } from '../site/automation';
+import {publicationIssue} from '../site/automation';
 import type { automationApi } from './api';
 import { Dialog } from './components';
+import type {usePublication} from './agent-deploy';
 import './agent-releases.css';
 
 const date = new Intl.DateTimeFormat('fr-FR',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
 const actions={publish:'Publier cette version',rollback:'Restaurer en ligne',offline:'Mettre hors ligne'};
 type Decision = PublicationDecision & { version:ArtifactVersion };
-type Props = { api: ReturnType<typeof automationApi>; snapshot?: AutomationSnapshot; locked:boolean };
+type Props = { api: ReturnType<typeof automationApi>; snapshot?: AutomationSnapshot; locked:boolean; publication?:ReturnType<typeof usePublication> };
 
 function VerifiedVersion({version}:{version:ArtifactVersion}) {
   return <article className="version-detail">
@@ -21,8 +23,9 @@ function VerifiedVersion({version}:{version:ArtifactVersion}) {
   </article>;
 }
 
-export function AgentReleases({api,snapshot,locked}:Props) {
-  const [hosting,setHosting]=useState<HostingStatus>();
+export function AgentReleases({api,snapshot,locked,publication}:Props) {
+  const [readOnly,setHosting]=useState<HostingStatus>();
+  const hosting=publication?.status??readOnly;
   const [refresh,setRefresh]=useState(0);
   const [decision,setDecision]=useState<Decision>();
   const [error,setError]=useState('');
@@ -30,13 +33,15 @@ export function AgentReleases({api,snapshot,locked}:Props) {
   const [proof,setProof]=useState<{version:ArtifactVersion;width:390|1440}>();
   const [unavailable,setUnavailable]=useState(false);
   const selected=snapshot?.versions?.find(row=>row.rid===snapshot.selected);
+  const shared=!!publication;
   useEffect(()=>{
+    if(shared)return;
     const controller=new AbortController();
     void api.hosting(controller.signal).then(value=>{if(!controller.signal.aborted) setHosting(value);},cause=>{
       if(!controller.signal.aborted)setError(cause.message??'Hébergement indisponible.');
     });
     return ()=>controller.abort();
-  },[api,refresh]);
+  },[api,refresh,shared]);
   const prepare=(action:Decision['action'],version:ArtifactVersion)=>{
     if(hosting) {setError(''); setDecision({action,rid:version.rid,generation:hosting.generation,version});}
   };
@@ -45,24 +50,27 @@ export function AgentReleases({api,snapshot,locked}:Props) {
     setWorking(true);setError('');
     try {
       const {action,rid,generation}=decision;
+      if(action==='publish'&&publication){setDecision(undefined);await publication.publish({action,rid,generation});return;}
       setHosting(await api.changeHosting({action,rid,generation}));setDecision(undefined);
     } catch(reason){setError(reason instanceof Error?reason.message:'Vérifiez le statut de publication.');setRefresh(n=>n+1);}
-    finally{setWorking(false);}
+    finally{setWorking(false);if(decision.action!=='publish')publication?.refresh();}
   }
-  const eligible=selected && snapshot?.state==='idle' && snapshot?.build?.phase==='ready' && snapshot.revision===selected.revision &&
-    selected.checks.every(test=>!test.overflow&&test.h1===1&&test.lang.trim()&&test.title.trim());
+  const issue=selected&&snapshot?publicationIssue(snapshot,selected.rid,!!snapshot.repository):undefined;
+  const eligible=!!selected&&!issue&&snapshot?.repository!=='blocked';
   return <section className="agent-delivery" aria-label="Versions et hébergement">
-    <header><h2>Versions et hébergement</h2><button type="button" className="icon-button" disabled={working} onClick={()=>{setError('');setRefresh(n=>n+1);}} aria-label="Actualiser les versions"><RefreshCw size={17}/></button></header>
+    <header><h2>Versions et hébergement</h2><button type="button" className="icon-button" disabled={working} onClick={()=>{setError('');if(publication)publication.refresh();else setRefresh(n=>n+1);}} aria-label="Actualiser les versions"><RefreshCw size={17}/></button></header>
+    {publication?.error&&!hosting&&<p role="alert">{publication.error}</p>}
+    {hosting?.deployment?.phase==='failed'&&<p role="alert">La dernière publication n’a pas été confirmée. Votre brouillon est conservé.</p>}
     {error&&!decision&&<p role="alert" className="inline-error">{error}</p>}
     <div className="delivery-state" role="status"><div><strong>{hosting?.url?'En ligne':hosting?'Site privé':error?'État de publication inconnu':'Vérification de la mise en ligne…'}</strong>
       {hosting?.url&&<a target="_blank" rel="noopener noreferrer" href={hosting.url}>Ouvrir la version diffusée <ArrowUpRight size={15}/></a>}</div>
       {hosting?.url&&hosting.canPublish&&<button type="button" className="button secondary" disabled={locked||working} onClick={()=>prepare('offline',hosting.history.find(item=>item.rid===hosting.current)!)}>Mettre hors ligne</button>}
     </div>
-    {hosting&&!hosting.canPublish&&<p className="muted small">Aperçu privé uniquement. La diffusion nécessite un propriétaire autorisé, une offre active et un domaine configuré.</p>}
+    {hosting&&!hosting.canPublish&&<p className="muted small">{hosting.blockedReason??'Aperçu privé uniquement. La diffusion nécessite un propriétaire autorisé, une offre active et un domaine configuré.'}</p>}
     <h3><CloudUpload size={17}/> Votre brouillon</h3>
     {selected?<><VerifiedVersion version={selected}/>
       <div className="proof-actions">{([390,1440] as const).map(width=><button className="button secondary" type="button" key={width} onClick={()=>{setUnavailable(false);setProof({version:selected,width});}}>{width===390?<><Smartphone size={15}/>Vue téléphone</>:<><Monitor size={15}/>Vue ordinateur</>}</button>)}</div>
-      {snapshot?.revision!==selected.revision?<p>Vos dernières modifications ne figurent pas encore dans cet aperçu.</p>:!eligible&&<p>Le site n’est pas encore prêt à être publié. Consultez la discussion pour suivre les vérifications.</p>}
+      {issue&&<p>{issue}</p>}
       {hosting?.canPublish&&selected.rid!==hosting.current&&<button className="button primary" type="button" disabled={!eligible||locked||working} onClick={()=>prepare('publish',selected)}>Publier cette version</button>}
     </>:<p className="muted">{snapshot?.server?'Cet aperçu est réservé aux essais et ne peut pas être publié tel quel.':'Votre première version apparaîtra ici après les vérifications sur téléphone et ordinateur.'}</p>}
     {proof&&<Dialog title={`Version ${proof.version.revision} · ${proof.width===390?'Téléphone':'Ordinateur'}`} close={()=>setProof(undefined)} variant="proof-modal">

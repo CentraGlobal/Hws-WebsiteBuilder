@@ -7,6 +7,39 @@ const headers={origin,'content-type':'application/json'};
 const prompt='  Analyse https://example.org/ avec les outils du modèle.\nÉcris les fichiers dans la structure que tu choisis.  ';
 const input=(name:string)=>({kind:'automation',name,model:'fixture/native-stack',prompt,requestId:crypto.randomUUID()});
 
+test('publication : suivi serveur après rechargement, sans nouvelle demande ni succès anticipé',async({page})=>{
+  const project=await createTestProject(page.request,'Atelier publication','blank');
+  const rid=crypto.randomUUID(),operation=crypto.randomUUID(),model='fixture/site';
+  let phase='',posts=0;
+  await page.route(`**${project.api}/automation**`,route=>{
+    const req=route.request();
+    if(req.url().endsWith('/hosting')){
+      if(req.method()==='POST'){
+        posts++;expect(req.postDataJSON()).toEqual({action:'publish',rid,generation:0});phase='saving';
+      }
+      return route.fulfill({json:{canPublish:true,generation:phase==='online'?1:0,history:[],
+        ...(phase?{deployment:{id:operation,rid,phase}}:{}),
+        ...(phase==='online'?{current:rid,url:'https://atelier.example.test/'}:{})}});
+    }
+    if(req.url().endsWith('/capabilities'))return route.fulfill({json:{runtime:'Test',canCreate:true,models:[{id:model,label:'Test',provider:'Test'}],tools:[]}});
+    const checks=[390,1440].map(width=>({width,overflow:false,title:'Atelier',h1:1,lang:'fr'}));
+    return route.fulfill({json:{state:'idle',model,revision:1,selected:rid,versions:[{rid,revision:1,checks}],steps:[],permissions:[],build:{phase:'ready',revision:1}}});
+  });
+  await page.goto(project.editor);await page.getByRole('button',{name:'Refuser l’optionnel'}).click();
+  await page.getByRole('button',{name:'Publier',exact:true}).click();expect(posts).toBe(0);
+  await page.getByRole('button',{name:'Confirmer la publication'}).click();
+  const dialog=page.getByRole('dialog',{name:'Mise en ligne du site'});
+  await expect(dialog.getByRole('status')).toContainText('Enregistrement');
+  await expect(dialog.getByRole('link')).toHaveCount(0);
+  phase='deploying';await page.reload();
+  await expect(dialog.getByRole('status')).toContainText('Mise en ligne');
+  phase='verifying';await expect(dialog.getByRole('status')).toContainText('Vérification');
+  await expect(dialog.getByRole('link')).toHaveCount(0);
+  phase='online';await expect(dialog.getByRole('link')).toHaveAttribute('href','https://atelier.example.test/');
+  await expect(dialog.getByRole('progressbar')).toHaveAttribute('value','100');
+  expect(posts).toBe(1);
+});
+
 test('les cartes AI Builder montrent le hero compilé et conservent un repli sans génération',async({page},info)=>{
   await page.request.get('/api/projects');
   const created=await page.request.post('/api/projects',{headers,data:input('Hero de recette')});
@@ -82,7 +115,7 @@ test('pause après vérification : accès tactile à l’aperçu et préparation
       await expect(page.getByText('Exécution interrompue')).toHaveCount(0);
       expect(await pause.getByRole('button').evaluateAll(buttons=>buttons.every(b=>b.clientWidth>=b.scrollWidth&&b.clientHeight>=b.scrollHeight&&b.getBoundingClientRect().height>=44&&document.documentElement.scrollWidth<=innerWidth))).toBe(true);
       await page.screenshot({path:info.outputPath(`pause-${width}.png`)});
-      await page.getByRole('button',{name:'Aperçu',exact:true}).tap();
+      if(width<=900)await page.getByRole('button',{name:'Voir l’aperçu',exact:true}).tap();
       await expect(page.frameLocator('iframe').getByText('Essai privé')).toBeVisible();
       await page.getByRole('button',{name:'Activité',exact:true}).tap();
       const field=page.getByLabel('Votre consigne');
@@ -226,7 +259,7 @@ test('création Hostinger → espace d’agents : consigne intacte, activité na
   expect((await page.request.get(`/api/projects/${id}/workspace`)).status()).toBe(404);
   await expect(page.getByText('Résultat de la fixture')).toBeVisible();
   const nav=page.getByRole('navigation',{name:'Mon site',exact:true});
-  await expect(nav.getByRole('button')).toHaveText(['Activité','Fichiers','Aperçu','Versions']);
+  await expect(nav.getByRole('button')).toHaveText(['Activité','Fichiers','Versions']);
   await expect(page.getByRole('button',{name:'Options avancées'})).toHaveCount(0);
   await page.getByRole('button',{name:'Journal',exact:true}).click();
   await expect(page.getByText('Résultat de la fixture')).toBeVisible();
@@ -234,10 +267,10 @@ test('création Hostinger → espace d’agents : consigne intacte, activité na
   await page.getByRole('button',{name:'src',exact:true}).click();
   await page.getByRole('button',{name:'client.ts',exact:true}).click();
   await expect(page.getByText('export const result = "créé par le runtime";', {exact:true})).toBeVisible();
-  await nav.getByRole('button',{name:'Aperçu',exact:true}).click();
+  await nav.getByRole('button',{name:'Activité',exact:true}).click();
   await expect(page.locator('iframe[title="Aperçu isolé du projet"]')).toHaveAttribute('sandbox','allow-scripts');
   await expect(page.frameLocator('iframe').getByRole('heading',{name:'Rendu séparé'})).toBeVisible();
-  await expect(nav.getByRole('button')).toHaveText(['Activité','Fichiers','Aperçu','Versions']);
+  await expect(nav.getByRole('button')).toHaveText(['Activité','Fichiers','Versions']);
   await page.screenshot({path:info.outputPath('workspace-apercu.png')});
   await page.reload();
   await expect(page.getByRole('heading',{name:'Atelier orienté agents'})).toBeVisible();
