@@ -1,9 +1,9 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {AgentDeploy} from './agent-deploy';
-import {Undo2,Code2,ChevronRight,Paperclip,RotateCcw,Info,MessageCircle,SlidersHorizontal} from 'lucide-react';
+import {Undo2,Code2,ChevronRight,Paperclip,RotateCcw,Info} from 'lucide-react';
 import { ArrowLeft, ArrowUp, ArrowUpRight, Braces, Eye, FileText, Folder, History, RefreshCw, Sparkles, Square, Terminal } from 'lucide-react';
 import type { AutomationFile, AutomationTree, RuntimeCapabilities } from '../site/automation';
-import { ApiError, automationApi, projectApi, projectsApi, draftScope, studioBase } from './api';
+import { ApiError, automationApi, projectApi, projectsApi, draftScope } from './api';
 import { HistoricalConversations } from './historical-conversations';
 import {AgentReleases} from './agent-releases';
 import {AgentPicker} from './agent-picker';
@@ -17,7 +17,7 @@ import './agent-studio.css';
 type Api = ReturnType<typeof automationApi>;
 const AgentCode=lazy(()=>import('./agent-code'));
 type Snapshot = Awaited<ReturnType<Api['snapshot']>>;
-const tabs = [['activity', 'Discussion', MessageCircle], ['preview', 'Aperçu', Eye], ['hosting','Versions',History], ['code', 'Fichiers', Braces]] as const;
+const tabs = [['activity', 'Activité', Terminal], ['code', 'Fichiers', Braces], ['preview', 'Aperçu', Eye], ['hosting','Versions',History]] as const;
 const runLabel = { idle: 'Disponible', queued: 'Demande reçue', running: 'Travail en cours', paused: 'En pause', failed: 'Travail interrompu' } as const;
 function progressText(site:Snapshot){
   if(site.state!=='running'&&site.state!=='queued')return runLabel[site.state];
@@ -229,8 +229,6 @@ export default function AgentStudio({ projectId, name, historical = false, previ
       setRetriedTurn(expectedTurn);followLog.current=true;sourcesUpdated();
     });
   }
-  const advanced=compact||showTools;
-  const showChoices=advanced||starting||agent==='plan'||!!capabilities&&(!modelReady||!agentReady);
   const composer = <form className="agent-workbench-compose" aria-label="Demander une modification" onSubmit={send}>
     {retired&&!locked&&<p role="status">Le modèle précédent n’est plus disponible. Votre brouillon est conservé. Choisissez un autre modèle pour continuer.</p>}
     {!agentReady && capabilities && <p role="alert">Agent indisponible. Choisissez un autre profil.</p>}
@@ -239,7 +237,7 @@ export default function AgentStudio({ projectId, name, historical = false, previ
     {dirty&&<p className="small muted">Enregistrez vos modifications dans Fichiers avant d’envoyer une nouvelle demande.</p>}
     {uploadStatus&&<p className="small" role="status">{uploadStatus}</p>}
     <textarea aria-label="Votre consigne" ref={promptInput} rows={2} maxLength={24000} value={prompt} disabled={busy || locked} onChange={event => editPrompt(event.target.value)} placeholder={agent==='plan'?'Que souhaitez-vous analyser ?':'Que souhaitez-vous modifier ?'} onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key==='Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }}/>
-    <div className="agent-toolbar" data-agent={showChoices?agent:undefined}>
+    <div className="agent-toolbar" data-agent={agent}>
     {snapshot&&agent!=='plan'&&snapshot.agent!=='plan'&&capabilities?.tools.some(t=>['upload_image','import_image'].includes(t.id)&&t.state!=='unavailable')&&<>
       <input hidden type="file" multiple accept="image/jpeg,image/png,image/webp" aria-label="Images du projet" ref={uploadInput} onChange={event=>{
         const selection=Array.from(event.target.files??[]);event.target.value='';
@@ -257,20 +255,20 @@ export default function AgentStudio({ projectId, name, historical = false, previ
           } finally {setUploadStatus(paths.length?`${paths.length} photo${paths.length>1?'s ajoutées':' ajoutée'}. Indiquez où les utiliser.`:'');}
         });
       }}/>
-      <button className={showChoices?'icon-button attach-images':'button quiet photo-action'} type="button" aria-label="Importer des images" title="Joindre des images · JPEG, PNG ou WebP · 4 Mo par fichier" disabled={busy||locked||active||!!syncError} onClick={()=>uploadInput.current?.click()}><Paperclip size={19}/>{!showChoices&&'Ajouter des photos'}</button>
+      <button className="icon-button attach-images" type="button" aria-label="Importer des images" title="Joindre des images · JPEG, PNG ou WebP · 4 Mo par fichier" disabled={busy||locked||active||!!syncError} onClick={()=>uploadInput.current?.click()}><Paperclip size={19}/></button>
     </>}
-    {showChoices&&<><AgentPicker available={capabilities?.agents} value={agent} change={chooseAgent} disabled={busy||locked||active||!!syncError}/>
+    <AgentPicker available={capabilities?.agents} value={agent} change={chooseAgent} disabled={busy||locked||active||!!syncError}/>
     {connected || starting ? <ModelPicker catalog={catalog} value={chosen} onChange={setModel} disabled={busy || locked || active || !!catalogError} placeholder="Modèle IA"/>
-      : <span className="small muted">Hors connexion</span>}</>}
+      : <span className="small muted">Hors connexion</span>}
       <button type="submit" aria-label="Envoyer" title="Envoyer (⌘ ou Ctrl + Entrée)" className="send-prompt" disabled={!canSend}><ArrowUp size={20}/></button></div>
     {catalogError && <p className="small muted">Catalogue du projet : {catalogError}</p>}
     {capabilities?.catalogOnly&&<p className="small muted">Cloudflare : génération désactivée en préproduction.</p>}
   </form>;
-  const navigation = <nav aria-label={compact ? 'Vues du terminal' : 'Mon site'} className="agent-workbench-nav">{tabs.filter(([key])=>advanced||key!=='code').map(([key,label,Icon]) => <button key={key} type="button" aria-pressed={tab===key} onClick={() => {setTab(key);if(key==='activity')promptInput.current?.focus();}}><Icon size={17}/>{label}</button>)}</nav>;
+  const navigation = <nav aria-label={compact ? 'Vues du terminal' : 'Mon site'} className="agent-workbench-nav">{tabs.map(([key,label,Icon]) => <button key={key} type="button" aria-pressed={tab===key} onClick={() => {setTab(key);if(key==='activity')promptInput.current?.focus();}}><Icon size={17}/>{label}</button>)}</nav>;
   const content = <div className="builder-layout" data-tab={tab}>
     <section className="builder-conversation" aria-label={compact ? 'Session IA' : 'Terminal de l’agent'}>
-      {!compact && <div className="builder-caption"><Sparkles size={17}/> Assistant
-        <button type="button" className="button quiet toggle-journal" disabled={tab==='code'&&dirty} aria-pressed={showTools} onClick={()=>{if(tab==='code')setTab('activity');setShowTools(value=>!value);}}><SlidersHorizontal size={16}/>Options avancées</button></div>}
+      {!compact && <div className="builder-caption"><Sparkles size={17}/> AI Builder
+        <button type="button" className="icon-button toggle-journal" title="Journal technique" aria-label="Journal" aria-pressed={showTools} onClick={()=>setShowTools(value=>!value)}><Terminal size={18}/></button></div>}
       {syncError && <div className="agent-connection-state" role="status">
         <strong>{syncError.status === 404 ? 'Discussion introuvable' : 'Connexion au Studio interrompue'}</strong>
         <p>{syncError.status === 404 && (compact || historical) ? 'Le service répond, mais aucune session n’est reliée à ce projet. Le brouillon n’est pas importé automatiquement.' : syncError.message}</p>
@@ -292,7 +290,7 @@ export default function AgentStudio({ projectId, name, historical = false, previ
         {snapshot.state==='failed' && !snapshot.canRetry && snapshot.retryPrompt && !prompt && <button type="button" className="button secondary agent-restore" disabled={!!syncError || busy || locked} onClick={()=>preparePrompt(snapshot.retryPrompt)}>Reprendre la consigne sans l’envoyer</button>}
         {snapshot.build&&(showTools||!active&&snapshot.build.phase==='failed')&&<div className="build-tracker" role="status" data-phase={snapshot.build.phase}><span>{showTools?snapshot.build.detail:'La dernière modification ne peut pas encore être affichée.'}</span></div>}
         {showTools&&snapshot.review&&snapshot.review.revision===snapshot.revision&&<p className="small" role="status">{reviewLabel[snapshot.review.decision]}{snapshot.review.checks>0?` · ${snapshot.review.checks} point(s)` : ''}</p>}
-        {advanced && agent!=='plan' && snapshot.agent!=='plan' && (snapshot.imagesAdded || (snapshot.build?.phase==='failed' && snapshot.revision===snapshot.build.revision && snapshot.steps.some(step=>step.type==='tool' && step.tool==='build_project' && step.state==='error'))) && capabilities?.tools.some(t=>t.id==='build_project'&&t.state!=='unavailable') &&
+        {agent!=='plan' && snapshot.agent!=='plan' && (snapshot.imagesAdded || (snapshot.build?.phase==='failed' && snapshot.revision===snapshot.build.revision && snapshot.steps.some(step=>step.type==='tool' && step.tool==='build_project' && step.state==='error'))) && capabilities?.tools.some(t=>t.id==='build_project'&&t.state!=='unavailable') &&
           <button className="button secondary" type="button" disabled={!!syncError||busy||locked||active} onClick={()=>void execute(async()=>{
             const file=await api.file('package.json');const script=JSON.parse(file.text)?.scripts?.build;
             if(typeof script!=='string'||!script.trim()||script.length>220)throw new Error('Script de compilation indisponible.');
@@ -312,14 +310,13 @@ export default function AgentStudio({ projectId, name, historical = false, previ
         <section className="agent-workbench-pane" aria-label="Activité de l’agent">
           {!!snapshot.steps.length&&<ol ref={log} onScroll={event=>{const el=event.currentTarget;followLog.current=el.scrollHeight-el.clientHeight-el.scrollTop<48;}} className="agent-workbench-log" aria-label="Historique de la session" tabIndex={0}>
             {((snapshot.conversationSize??0)>8||(snapshot.conversationSize??0)>snapshot.steps.filter(step=>step.type==='message').length)&&<li><button type="button" className="button quiet" onClick={()=>setHistoryOpen(true)}>Messages précédents</button></li>}
-            {snapshot.steps.filter(step=>advanced||step.type==='message').map(step => step.type === 'message' ? <li key={step.id} className="agent-message" data-speaker={step.speaker}><strong>{step.speaker === 'user' ? 'Vous' : 'Assistant'}</strong><p>{step.text}</p></li>
+            {snapshot.steps.filter(step=>compact||showTools||step.type==='message'||step.state==='running'||step===snapshot.steps.at(-1)).map(step => step.type === 'message' ? <li key={step.id} className="agent-message" data-speaker={step.speaker}><strong>{step.speaker === 'user' ? 'Vous' : 'Agent'}</strong><p>{step.text}</p></li>
               : <li key={step.id} className="agent-tool-event"><Terminal size={16}/><strong>{step.tool}</strong><span>{toolLabel[step.state]}</span>{step.title && <p>{step.title}</p>}</li>)}
           </ol>}
           {!retired&&(snapshot.state==='paused'||snapshot.canRetry)&&chosen===snapshot.model&&<section className="agent-pause" aria-label="Suite de la session">
             <Info size={16} aria-hidden="true"/><p role="status">{snapshot.pauseReason?pauseText[snapshot.pauseReason]:snapshot.canRetry?'Le modèle n’a pas pu terminer la demande.':'La génération a été suspendue.'}</p>
             {snapshot.canRetry&&<button type="button" title="Relancer la dernière demande avec le modèle et le profil d’origine" disabled={!modelReady||!!syncError||busy||locked||retriedTurn===snapshot.turn||dirty} onClick={retryLast}><RotateCcw size={15}/>Réessayer</button>}
           </section>}
-          {!advanced&&!active&&!locked&&!prompt&&connected&&modelReady&&agentReady&&agent!=='plan'&&snapshot.state==='idle'&&<div className="studio-suggestions" aria-label="Exemples de demandes">{(snapshot.preview?['Améliore le texte d’accueil','Ajoute une galerie photo','Vérifie le site sur mobile']:['Prépare un aperçu de mon site']).map(text=><button key={text} type="button" disabled={busy} onClick={()=>preparePrompt(text)}>{text}</button>)}</div>}
           {composer}
         </section>
       </>}
@@ -329,7 +326,7 @@ export default function AgentStudio({ projectId, name, historical = false, previ
     <div className="builder-output">
         {snapshot&&<div className="revision-bar">
           {active&&snapshot.build?.phase==='building'?<span>Préparation de l’aperçu…</span>:active&&snapshot.build?.phase==='checking'?<span>Vérification de l’aperçu…</span>:previewRevision!==undefined&&previewRevision!==snapshot.revision?<span>L’aperçu affiche la version précédente.</span>:null}
-          {advanced&&tab==='hosting'&&snapshot.repository&&<span>{({blocked:'Dépôt indisponible',synced:'Dépôt synchronisé',pending:'Synchronisation…',retrying:'Synchronisation en attente'})[snapshot.repository]}</span>}
+          {tab==='hosting'&&snapshot.repository&&<span>{({blocked:'Dépôt indisponible',synced:'Dépôt synchronisé',pending:'Synchronisation…',retrying:'Synchronisation en attente'})[snapshot.repository]}</span>}
           {snapshot.previousRevision!==undefined&&<button type="button" className="button quiet" disabled={frozen||dirty} onClick={()=>setRestore(snapshot.revision)}><Undo2 size={15}/>Restaurer l’étape précédente</button>}
         </div>}
         {restore!==undefined&&<Dialog title="Restaurer l’étape précédente ?" close={()=>setRestore(undefined)}>
@@ -355,8 +352,8 @@ export default function AgentStudio({ projectId, name, historical = false, previ
     {content}
   </section>;
   return <div className="dashboard-shell agent-workbench">
-    <header className="agent-workbench-head"><a className="icon-button" href={studioBase+'/'} aria-label="Retour aux projets"><ArrowLeft size={19}/></a><Brand/>
-      <div className="agent-workbench-title"><small>{studioBase?'Recette privée':'Mes sites / Studio'}</small><h1>{snapshot?.name ?? name ?? 'Mon site'}</h1></div>
+    <header className="agent-workbench-head"><a className="icon-button" href="/" aria-label="Retour aux projets"><ArrowLeft size={19}/></a><Brand/>
+      <div className="agent-workbench-title"><small>Sites web / AI Builder</small><h1>{snapshot?.name ?? name ?? 'Mon site'}</h1></div>
       {navigation}<AppearanceControl/>
       <button type="button" className="icon-button" aria-label="Vérifier la connexion du service d’agents" onClick={refreshConnection}><RefreshCw size={17}/></button>
       {canDeploy?<AgentDeploy api={api} snapshot={snapshot} disabled={locked||!connected||busy||active||dirty} refresh={()=>setDeliveryKey(n=>n+1)}/>:<span className="small muted">{locked?'Lecture seule':'Édition'}</span>}

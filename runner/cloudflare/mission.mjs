@@ -52,7 +52,8 @@ export function parseMission(response,check,creating){
 
 export function validateReview(job,s,args){
   const labels=new Set(args.checks.map(c=>c.requirement.trim()));
-  if(labels.size!==args.checks.length||job.checklist?.some(c=>!labels.has(c.requirement)))throw new ReferenceFailure('Include every prior requirement exactly once. Keep the original labels and update the evidence.');
+  const required=[...(job.mission?.requirements??[]),...(job.checklist??[]).map(c=>c.requirement)];
+  if(labels.size!==args.checks.length||required.some(label=>!labels.has(label)))throw new ReferenceFailure('Include every prior requirement exactly once. Keep the original labels and update the evidence.');
   if(job.fixRevision===s.version&&args.checks.every(c=>c.status==='verified'))throw new ReferenceFailure('An unresolved defect was reported on this revision. Correct it before rebuilding and reviewing.');
   if(args.checks.some(c=>c.status==='fix'))return;
   if(args.checks.every(c=>c.status==='missing_input'))return;
@@ -62,7 +63,7 @@ export function validateReview(job,s,args){
   if(job.mediaProblem)throw new ReferenceFailure(job.mediaProblem);
   if(job.alerts?.length&&!labels.has('Layout and regression'))throw new ReferenceFailure('Check and explain each reported difference under Layout and regression.');
   for(const v of job.views??[]){
-    if(v.buttons>0&&[390,1440].includes(v.width)&&!job.journeys?.includes(`${v.path}:${v.width}`))throw new ReferenceFailure(`Test ${v.path} at ${v.width}px with browser_session. Verify an observable change with a final visible, hidden, text or checked assertion.`);
+    if([v.buttons,v.controls,v.forms].some(n=>n>0)&&[390,1440].includes(v.width)&&!job.journeys?.includes(`${v.path}:${v.width}`))throw new ReferenceFailure(`Test ${v.path} at ${v.width}px with browser_session. Verify an observable change with a final visible, hidden, text or checked assertion.`);
   }
   if(job.mission?.compareReference&&args.checks.every(c=>c.status==='verified')){
     if(![390,1440].every(width=>job.comparisons?.[width]===s.selected))throw new ReferenceFailure('Compare the current export with the reference at 390 and 1440 before approving it.');

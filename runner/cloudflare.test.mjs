@@ -17,6 +17,7 @@ import {searchCode,applyChanges} from './cloudflare/edits.mjs';
 import {samplePage} from './cloudflare/consent-fixture.mjs';
 import {retryDelay,parseMission,validateReview,auditChanges} from './cloudflare/mission.mjs';
 import {providerLimit} from './provider-limit.ts';
+import {projectReview} from './project-review.mjs';
 
 test('Reprise limitée aux refus explicites, jamais sur quota, résultat incertain ou après deux tentatives',()=>{
   const refusal={status:429,...providerLimit(429,{},'75')};
@@ -46,6 +47,33 @@ test('Revue : refus des oublis, mesures manquantes, preuves d’une autre versio
   job.comparisons[1440]='new';validateReview(job,state,args);
 });
 
+test('Livraison : une liste raccourcie ne peut effacer une exigence de la mission',()=>{
+  const state={selected:'new',version:4,versions:[{rid:'new',revision:4}],build:{phase:'ready',revision:4}};
+  const job={mission:{intent:'change',requirements:['Français conservé','Anglais ajouté','Tarifs supprimés']},checklist:[{requirement:'Anglais ajouté'}]};
+  const args={checks:[{requirement:'Anglais ajouté',status:'verified'}]};
+  assert.throws(()=>validateReview(job,state,args),/every prior requirement/);
+  args.checks=job.mission.requirements.map(requirement=>({requirement,status:'verified'}));
+  validateReview(job,state,args);
+});
+
+test('Livraison : formulaires et sélecteurs exigent un parcours aux deux largeurs, sur la révision actuelle',()=>{
+  const state={selected:'new',version:4,versions:[{rid:'new',revision:4}],build:{phase:'ready',revision:4}};
+  const args={revision:4,checks:[{requirement:'Formulaire',status:'verified',evidence:'Contrôle du champ'}]};
+  for(const counts of [{controls:1,forms:0},{controls:0,forms:1}]){
+    const job={mission:{intent:'change',requirements:['Formulaire']},views:[390,1440].map(width=>({path:'/',width,buttons:0,...counts})),journeys:[]};
+    const review=projectReview();
+    for(const v of job.views)review.observe(4,{...v,views:[v],errors:[],overflow:false});
+    assert.ok(review.record(4,args).error);
+    assert.throws(()=>validateReview(job,state,args),/390px/);
+    job.journeys=['/:390'];
+    assert.throws(()=>validateReview(job,state,args),/1440px/);
+    job.journeys.push('/:1440');validateReview(job,state,args);
+    review.observe(4,{width:390,path:'/',actions:2,errors:[],overflow:false},true,true);
+    assert.equal(review.record(4,args).decision,'verified');
+    assert.ok(review.record(5,{...args,revision:5}).error);
+  }
+});
+
 test('Modifications groupées : références, texte exact, renommage, suppression, remplacement et annulation en cas d’erreur',()=>{
   const files=new Map([['page.html','<a>Accueil</a>\n<img src="a.webp">'],['a.webp',{hash:'old'}],['new.webp',{hash:'new'}],['menu.js','a a'],['unused.js','']]);
   const apply=(changes,revision=1)=>applyChanges(files,{changes,revision},1,()=>true);
@@ -61,40 +89,28 @@ test('Modifications groupées : références, texte exact, renommage, suppressio
 });
 
 const reference='https://hotel.example.org/';
-test('Recette privée : même identité, répertoires et sessions séparés, dix places sans publication',async t=>{
+test('Studio authentifié : les routes de recette retirées sont fermées et le répertoire normal conserve ses limites',async t=>{
   const key=randomUUID();
-  const worker=await unstable_dev('runner/cloudflare/staging-test.mjs',{config:'runner/cloudflare/staging-test.jsonc',local:true,ip:'127.0.0.1',port:0,inspectorPort:0,logLevel:'none',envFiles:['/dev/null'],persist:false,
+  const worker=await unstable_dev('runner/cloudflare/identity-fixture.mjs',{config:'runner/cloudflare/identity-fixture.jsonc',local:true,ip:'127.0.0.1',port:0,inspectorPort:0,logLevel:'none',envFiles:['/dev/null'],persist:false,
     vars:{TEST_KEY:key},experimental:{disableExperimentalWarning:true,disableDevRegistry:true,watch:false,showInteractiveDevSession:false}});
   t.after(()=>worker.stop());
   const call=(path,body,context='',identity='sample')=>fetch(`http://127.0.0.1:${worker.port}${path}`,{
     method:body?'POST':'GET',headers:{'x-test':key,'Cf-Access-Jwt-Assertion':identity,Origin:'https://hws-site-builder-staging.validation.workers.dev','X-HWS-Context':context,'Content-Type':'application/json'},body:JSON.stringify(body)});
-  const normal='/api/',qa='/recette/api/';
-  const denied=await call(qa+'projects',undefined,'','invalid');
+  const normal='/api/';
+  const denied=await call(normal+'projects',undefined,'','invalid');
   assert.equal(denied.status,403,(await denied.text()).slice(0,300));
   const context=async prefix=>(await (await call(prefix+'account')).json()).profile.contextId;
-  const a=await context(normal),b=await context(qa);assert.notEqual(a,b);
-  const scenario={scenario:'atelier'};
-  assert.equal((await call(normal+'lab',scenario,a)).status,404);
-  assert.equal((await call(qa+'lab',scenario,b,'invalid')).status,403);
-  assert.equal((await call(qa+'lab',scenario,a)).status,409);
-  assert.ok([400,422].includes((await call(qa+'lab',{...scenario,prompt:'Interdit'},b)).status));
-  const attempts=await Promise.all([call(qa+'lab',scenario,b),call(qa+'lab',scenario,b)]);
-  assert.deepEqual(attempts.map(r=>r.status).sort(),[200,429]);
-  assert.deepEqual(await attempts.find(r=>r.ok).json(),{widths:[390,1440]});
+  const a=await context(normal);
+  for(const path of ['/recette','/recette/','/recette/api/account','/recette/api/projects','/recette/api/lab'])assert.equal((await call(path)).status,404);
+  assert.equal((await call(normal+'lab',{scenario:'atelier'},a)).status,404);
   const data=()=>({kind:'automation',name:'Recette',model:'fixture/model',prompt:'Test',requestId:randomUUID()});
-  assert.equal((await call(qa+'projects',data(),a)).status,409);
-  assert.equal((await call(normal+'projects',data(),b)).status,409);
+  assert.equal((await call(normal+'projects',data(),'qa_'+a)).status,409);
   const first=await call(normal+'projects',data(),a);assert.equal(first.status,201);
   assert.equal((await call(normal+'projects',data(),a)).status,402);
-  assert.equal((await call(qa+'projects/'+(await first.json()).id+'/kind')).status,404);
-  const summary=await (await call(qa+'commerce')).json();assert.equal(summary.limit,10);assert.equal(summary.canPublish,false);
-  for(let i=0;i<10;i++)assert.equal((await call(qa+'projects',data(),b)).status,201);
-  assert.equal((await call(qa+'projects',data(),b)).status,402);
+  assert.equal((await call('/recette/api/projects/'+(await first.json()).id+'/kind')).status,404);
+  const summary=await (await call(normal+'commerce')).json();assert.equal(summary.limit,1);assert.equal(summary.canPublish,false);
   const list=async p=>(await (await call(p+'projects')).json()).projects;
   assert.equal((await list(normal)).length,1);
-  const sites=await list(qa);assert.equal(sites.length,10);
-  assert.equal((await call(normal+'projects/'+sites[0].id+'/kind')).status,404);
-  assert.equal((await call(qa+'projects/'+sites[0].id+'/automation/hosting',{},b)).status,403);
 });
 const prompt=`Référence fictive ${reference} avec mes photos du jardin.`;
 const fixtureHtml=`<html lang="fr"><head><title>Rivage</title><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/theme.css"></head>

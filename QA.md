@@ -1,8 +1,26 @@
 # Vérifications — HWS Studio
 
+## Interface et outils retirés à la demande du propriétaire
+
+Le lanceur Codex personnel et ses commandes npm sont retirés. L’espace `/recette/`, sa majoration à dix projets et le laboratoire sans IA sont supprimés du parcours hébergé ; les anciennes routes doivent répondre 404. Les projets existants ne sont ni migrés ni effacés par cette suppression. Le Studio retrouve ses commandes visibles, ses quatre onglets Activité, Fichiers, Aperçu et Versions et son bouton Journal, sans Options avancées. Les dernières fonctions du moteur, les contrôles de revue, l’historique, les imports, les droits et le consentement cookies restent en place.
+
 ## Recette du moteur autonome — 24 décembre 2026
 
-Les résultats ci-dessous portent sur les tests locaux. La préproduction privée propose `/recette/` derrière Cloudflare Access. Chaque testeur possède un répertoire de dix projets fictifs avec son propre contexte de session, distinct du répertoire ordinaire. La publication reste bloquée et la durée d’essai reste applicable. Les demandes sont facturables. Utiliser uniquement des données fictives. Le profil Build y est proposé pour tester sans les guides privés ; contrôler le modèle avant l’envoi.
+### Condition de réussite de la campagne distante avec IA réelle
+
+Le laboratoire fixe a été retiré ; son succès historique ne compte pas comme une validation d’autonomie. Une campagne autorisée doit passer par le Studio, le fournisseur distant réel, la compilation Cloudflare, le stockage de la version et l’aperçu privé. Une campagne bloquée, partielle ou non exécutée reste non validée. Aucune modification des critères après observation du résultat pour faire passer un essai en échec.
+
+Premier parcours autonome, sur un nouveau projet fictif, avec trois demandes successives :
+
+| Demande complète envoyée au modèle | Vérifications indépendantes dans l’aperçu |
+|---|---|
+| « Crée un site en français pour l’atelier fictif Terre Claire. Le titre principal doit être Terre Claire, les horaires samedi de 10 h à 16 h, et le tarif 45 € dans une section Tarifs. Prévois un menu utilisable au téléphone, des choix cookies et un lien de préférences en bas de page. Sans médias ni services externes. Aperçu privé uniquement. » | H1 exact, horaires et tarif visibles ; menu ouvrable et fermable au clavier et tactile ; refus, choix sélectif, persistance et retrait du consentement ; pas de requête externe optionnelle ; titre, langue, liens et rendu à 390 et 1440 px. |
+| « Ajoute une version anglaise, conserve le français et les horaires. Supprime entièrement la section Tarifs, son prix et ses liens dans toutes les langues. Garde le menu fonctionnel sur téléphone. » | Les routes FR/EN fonctionnent et permettent le changement de langue ; horaires conservés et traduits ; aucune section Tarifs, prix 45 € ou lien vers cette section dans le contenu rendu ou les sources des deux langues ; quatre parcours de menu : deux langues, deux largeurs. |
+| « Change seulement les horaires du samedi : de 11 h à 17 h. Répercute la modification dans les deux langues. Conserve le nom, les langues, la navigation et l’absence de tarifs. » | Nouveaux horaires dans les deux langues, anciens horaires absents ; H1 et navigation conservés ; tarif et section toujours absents ; consentement toujours utilisable ; même résultat après fermeture et réouverture du Studio. |
+
+Pour chaque demande, conserver la révision, les outils exécutés, les contrôles indépendants, le temps et le coût lorsque mesurable. Zéro intervention technique ou consigne corrective supplémentaire pour classer la demande comme autonome. Une correction manuelle permet le diagnostic, mais invalide cette tentative ; une nouvelle tentative conserve son propre résultat. Ne jamais publier le projet. Les appels au fournisseur distant nécessitent une autorisation de dépense ; ne pas recharger automatiquement le compte.
+
+Les résultats ci-dessous portent sur les tests locaux. Le Studio privé reste derrière Cloudflare Access, sans espace de recette distinct. La publication reste bloquée et la durée d’essai reste applicable. Les demandes sont facturables. Utiliser uniquement des données fictives autorisées pour les vérifications et contrôler le modèle avant l’envoi.
 
 - `npm run sandbox:prepare` est nécessaire après toute modification du navigateur. `npm run test:remote` utilise workerd local, des réponses IA déterministes, le kit Linux et Chromium. Le test bilingue impose quatre parcours de menu (deux langues et deux appareils), rejette une revue prématurée et vérifie les octets de la page anglaise. Le test de limitation redémarre le Worker entre deux alarmes et vérifie le nombre de lectures et de messages.
 - Les modifications IA commencent par une demande de plan au fournisseur. Elle compte dans les appels. Vérifier le coût réel, la prise en charge des schémas d’outils et la couverture du brief original : le moteur vérifie le plan déclaré mais ne prouve pas que le modèle a identifié chaque intention du client.
@@ -25,9 +43,9 @@ Les résultats ci-dessous portent sur les tests locaux. La préproduction privé
 
 ## Recette de modification en préproduction
 
-`npm run check:staging` vérifie Access puis ouvre Chromium sans profil enregistré. Se connecter et ouvrir un projet fictif de recette au repos dans le même onglet. L’opérateur choisit le modèle et envoie la consigne unique indiquée dans le terminal (modification réelle du brouillon, facturable selon modèle). Le script n’envoie aucune consigne. Si l’accès de l’aperçu demande une deuxième connexion, la réaliser dans ce même contexte navigateur. Aucun identifiant, contenu du projet ou lien temporaire ne doit figurer dans le compte rendu.
+`npm run check:staging` vérifie uniquement les redirections anonymes Cloudflare Access du Studio et de l’aperçu. Il ne lance ni navigateur connecté ni génération. Une validation IA réelle requiert un projet fictif autorisé et une autorisation des dépenses. Aucun identifiant, contenu du projet ou lien temporaire ne doit figurer dans le compte rendu.
 
-Une CI verte, un catalogue disponible ou une route de diagnostic en HTTP 200 ne valent pas validation du parcours. Noter le modèle, la révision Cloudflare et le résultat de la recette. Un blocage, une version précédente ou un test non exécuté restent **non validés**. Tester séparément la création initiale, les interactions, les médias, le suivi des consignes, la reprise et l’isolation entre comptes. Le contrôle de la logique seule est `node --test scripts/check-staging-journey.test.mjs`.
+Une CI verte, un catalogue disponible ou une route de diagnostic en HTTP 200 ne valent pas validation du parcours. Noter le modèle, la révision Cloudflare et le résultat observé. Un blocage, une version précédente ou un test non exécuté restent **non validés**. Tester séparément la création initiale, les interactions, les médias, le suivi des consignes, la reprise et l’isolation entre comptes.
 
 ## Phase 3 — première session réelle, 23 décembre 2026
 
@@ -290,6 +308,6 @@ Playwright produit `playwright-report/` et `test-results/` (captures, vidéos et
 - **Sessions** : 1 000 espaces distincts, 40 en parallèle, 5 000 opérations ouverture du répertoire → création du projet → ouverture → sauvegarde → relecture, aucun mélange de brouillons ni duplication d’URL. 15,09 s au total ; p50/p95/p99 par parcours **599/712/763 ms** sur la machine locale. Pas de trafic en ligne ni d’appels IA payants dans cette mesure.
 - **Navigation publique locale** : accueil FR sans photo à 390×844, DPR 2, cache désactivé, trois contextes neufs, 150 ms de latence, 200 ko/s descendant, CPU ×4. LCP **400 ms médiane** (400/396/420 ms), somme des déplacements observés **0**. Ce test ne mesure pas le tableau de bord, les photos client, l’EN ni les autres pages. Ni Lighthouse ni Web Vitals terrain.
 - **Non testés** : appareils iOS/Android physiques, clavier virtuel, zoom 200 %, audit exhaustif d’accessibilité/animations, appels des vrais modèles, pannes prolongées et DLQ en conditions Cloudflare réelles, débit à 1 000 sessions, quotas et coût HWS, auth réelle, DNS/TLS, SEO du domaine final et déploiement Git. Le SaaS ne livre pas encore de site d’établissement, de contact opérationnel ou de réservation HotelRunner.
-### Laboratoire technique sans inférence
+### Ancien laboratoire technique sans inférence — retiré
 
-Dans `/recette/`, le propriétaire peut lancer « Tester le moteur sans IA » une fois toutes les cinq minutes, échecs inclus. Le scénario fixe Atelier modifie un titre, supprime un fichier puis compile sous Vite et vérifie le bouton Horaires dans Chromium à 390 et 1440 px. Le conteneur consomme des ressources Cloudflare. Aucun projet, média, modèle ou texte utilisateur en entrée. Aucun aperçu enregistré. Ce contrôle technique ne valide ni la compréhension d’une consigne par une IA ni la livraison privée via R2.
+Le scénario fixe Atelier avait vérifié une modification, une suppression, une compilation et le bouton Horaires à 390 et 1440 px. Il a été retiré à la demande du propriétaire. Ce résultat historique ne valide ni la compréhension d’une consigne par une IA ni la livraison privée via R2.

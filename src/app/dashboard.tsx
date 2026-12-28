@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Archive, ArrowRight, CircleHelp, Globe2, LayoutGrid, ListFilter, Plus, Search, Wallet, X } from 'lucide-react';
 import type { ProjectCard } from '../site/projects';
 import type { Catalog } from '../site/assistant';
-import { commerceApi, projectsApi,studioBase } from './api';
+import { commerceApi, projectsApi } from './api';
 import type { CommerceSummary } from '../site/commerce';
 import { Dialog, IconLabel } from './components';
 import { AppearanceControl } from './appearance';
@@ -28,14 +28,6 @@ export default function Dashboard({profile}:{profile?:Profile}) {
   const [projects, setProjects] = useState<ProjectCard[]>();
   const [view, setView] = useState<View>(()=>!owner&&initialView()==='offer'?'projects':initialView());
   const [commerce, setCommerce] = useState<CommerceSummary>();
-  const [lab,setLab]=useState('');
-  async function checkLab(){
-    setLab('En cours…');
-    try{
-      const {widths}=await projectsApi.lab();
-      setLab(`Atelier fictif : modification, suppression, compilation et bouton Horaires vérifiés à ${widths.join(' et ')} px.`);
-    }catch(error){setLab(error instanceof Error?error.message:'Contrôle interrompu.');}
-  }
   const reloadCommerce = useCallback(async () => { if(!owner)return;try { setCommerce(await commerceApi.summary()); } catch { /* retry in the offer view */ } }, [owner]);
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState('recent');
@@ -79,7 +71,7 @@ export default function Dashboard({profile}:{profile?:Profile}) {
   }, []);
   const switchView = (next: View) => {
     const urls = { projects: '/', published: '/?vue=publications', archived: '/?vue=archives', offer: '/?vue=offre' };
-    history.replaceState(null, '', studioBase+urls[next]);
+    history.replaceState(null, '', urls[next]);
     if (next === 'offer') void reloadCommerce();
     setView(next); setSearch(''); setNote('');
   };
@@ -98,7 +90,7 @@ export default function Dashboard({profile}:{profile?:Profile}) {
       const preferred=choices.find(m=>caps.models.some(c=>c.id===m.id&&c.localTest))??choices.find(m=>m.id==='openai/gpt-6.2-sol')??(choices.length===1&&!caps.catalogStatus?choices[0]:undefined);
       if(!preferred)return;
       setModel(preferred.id);
-      if(!studioBase&&caps.agents?.includes('hws-web-architect'))setAgent('hws-web-architect');
+      if(caps.agents?.includes('hws-web-architect'))setAgent('hws-web-architect');
       setSimple(caps.generationMode==='provider');
     }).catch(error => {if(attempt===discovery.current)setModelError(error instanceof Error ? error.message : 'Catalogue indisponible.');});
   }
@@ -126,7 +118,7 @@ export default function Dashboard({profile}:{profile?:Profile}) {
     void execute(async () => {
       const { id } = await projectsApi.create(legacy ? { name, model, prompt: prompt.trim(), requestId, web }
         : { kind: 'automation', name, model, prompt, requestId,...(availableAgents?{agent}:{}) });
-      location.assign(`${studioBase}/editor/${id}`);
+      location.assign(`/editor/${id}`);
     });
   }
   const active = projects?.filter(project => !project.archived) ?? [];
@@ -145,7 +137,7 @@ export default function Dashboard({profile}:{profile?:Profile}) {
   const commands = [
     ...(canCreate ? [{ id: 'create', label: 'Créer un site', detail: 'Nouveau projet', run: () => openCreate() }] : []),
     { id: 'published', label: 'Voir les publications', detail: 'Projets mis en ligne', run: () => switchView('published') },
-    ...active.flatMap(project => projectName(project) ? [{ id: project.id, label: `Ouvrir ${projectName(project)}`, detail: 'Reprendre le projet dans l’atelier', run: () => location.assign(`${studioBase}/editor/${project.id}`) }] : []),
+    ...active.flatMap(project => projectName(project) ? [{ id: project.id, label: `Ouvrir ${projectName(project)}`, detail: 'Reprendre le projet dans l’atelier', run: () => location.assign(`/editor/${project.id}`) }] : []),
   ];
   return <div className="dashboard-shell">
     <a className="skip" href="#dashboard-content">Aller aux sites</a>
@@ -158,12 +150,10 @@ export default function Dashboard({profile}:{profile?:Profile}) {
     </aside>
     <div className="dashboard-main">
       <header className="dashboard-header">
-        <div className="breadcrumb"><span>{studioBase?'Recette privée':'Espace de travail'}</span><span aria-hidden="true">/</span><strong>{titles[view]}</strong></div>
+        <div className="breadcrumb"><span>Espace de travail</span><span aria-hidden="true">/</span><strong>{titles[view]}</strong></div>
         <div className="dashboard-controls">{profile?<a href="/?vue=compte" className="icon-button" aria-label="Mon compte" title="Mon compte"><CircleUserRound size={20}/></a>:<span className="env-indicator"><i/> {['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname) ? 'Espace local' : 'HWS Studio'}</span>}<CommandPalette actions={commands} suspended={!!dialog}/><AppearanceControl/></div>
       </header>
       <main id="dashboard-content" className="dashboard-content" tabIndex={-1}>
-        {studioBase&&<p className="dashboard-note" role="status">Recette privée · Sites fictifs uniquement · IA facturable · <a href="/">Quitter la recette</a></p>}
-        {studioBase&&owner&&<div className="dashboard-note"><button className="button secondary" type="button" disabled={lab==='En cours…'} onClick={checkLab}>Tester le moteur sans IA</button> <span role="status">{lab||'Atelier fictif temporaire · 1 compilation et 2 contrôles Chromium sur Cloudflare.'}</span></div>}
         {profile&&!owner&&<p role="status">Espace partagé · {profile.role==='viewer'?'Lecture seule':'Édition'}</p>}
         {view === 'projects' && !active.length && !loadError && projects && owner ? <Launchpad create={openCreate} disabled={!canCreate}/> : <div className="dashboard-heading">
           <div><h1>{titles[view]}</h1>

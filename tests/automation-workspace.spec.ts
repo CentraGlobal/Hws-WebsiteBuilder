@@ -71,23 +71,26 @@ test('pause après vérification : accès tactile à l’aperçu et préparation
       await page.setViewportSize({width,height});
       await expect(pause.getByRole('button',{name:'Réessayer'})).toBeEnabled();
       await expect(page.getByText(/36 réponses du modèle|captures du site et des références|Brouillon privé|Voir l’aperçu|Préparer la suite|Conversation du site/)).toHaveCount(0);
-      await page.getByRole('button',{name:'Options avancées',exact:true}).tap();
+      await expect(page.getByRole('button',{name:'Options avancées',exact:true})).toHaveCount(0);
+      await expect(page.getByRole('combobox',{name:'Agent',exact:true})).toBeVisible();
+      await expect(page.getByRole('combobox',{name:'Modèle IA',exact:true})).toBeVisible();
+      await page.getByRole('button',{name:'Journal',exact:true}).tap();
       await expect(page.getByText(/36 réponses du modèle/)).toBeVisible();
       await expect(page.getByText(/Revue incomplète/)).toBeVisible();
-      await page.getByRole('button',{name:'Options avancées',exact:true}).tap();
+      await page.getByRole('button',{name:'Journal',exact:true}).tap();
       await expect(pause).toContainText('Une limite du service de création');
       await expect(page.getByText('Exécution interrompue')).toHaveCount(0);
       expect(await pause.getByRole('button').evaluateAll(buttons=>buttons.every(b=>b.clientWidth>=b.scrollWidth&&b.clientHeight>=b.scrollHeight&&b.getBoundingClientRect().height>=44&&document.documentElement.scrollWidth<=innerWidth))).toBe(true);
       await page.screenshot({path:info.outputPath(`pause-${width}.png`)});
       await page.getByRole('button',{name:'Aperçu',exact:true}).tap();
       await expect(page.frameLocator('iframe').getByText('Essai privé')).toBeVisible();
-      await page.getByRole('button',{name:'Discussion',exact:true}).tap();
+      await page.getByRole('button',{name:'Activité',exact:true}).tap();
       const field=page.getByLabel('Votre consigne');
       await expect(field).toHaveValue('');
       await expect(page.getByLabel('Budget de génération')).toHaveCount(0);
       await expect(page.getByText(/Aucun plafond HWS/)).toHaveCount(0);
       const upload=page.getByRole('button',{name:'Importer des images'});
-      await expect(upload).toHaveText('Ajouter des photos');
+      await expect(upload).toBeVisible();
       expect(await upload.evaluate(el=>el.getBoundingClientRect().height>=44&&el.getBoundingClientRect().width>=44&&el.clientWidth>=el.scrollWidth&&document.documentElement.scrollWidth<=innerWidth)).toBe(true);
       const chooser=page.waitForEvent('filechooser');await upload.tap();await (await chooser).setFiles([]);
       await page.screenshot({path:info.outputPath(`provider-${width}.png`)});
@@ -221,13 +224,11 @@ test('création Hostinger → espace d’agents : consigne intacte, activité na
   const id=page.url().split('/').at(-1);
   expect((await page.request.get(`/api/projects/${id}/build`)).status()).toBe(404);
   expect((await page.request.get(`/api/projects/${id}/workspace`)).status()).toBe(404);
-  await expect(page.getByText('Résultat de la fixture')).toHaveCount(0);
+  await expect(page.getByText('Résultat de la fixture')).toBeVisible();
   const nav=page.getByRole('navigation',{name:'Mon site',exact:true});
-  await expect(nav.getByRole('button')).toHaveText(['Discussion','Aperçu','Versions']);
-  await page.getByRole('button',{name:'Ajoute une galerie photo'}).click();
-  await expect(page.getByLabel('Votre consigne')).toHaveValue('Ajoute une galerie photo');
-  await page.getByLabel('Votre consigne').fill('');
-  await page.getByRole('button',{name:'Options avancées'}).click();
+  await expect(nav.getByRole('button')).toHaveText(['Activité','Fichiers','Aperçu','Versions']);
+  await expect(page.getByRole('button',{name:'Options avancées'})).toHaveCount(0);
+  await page.getByRole('button',{name:'Journal',exact:true}).click();
   await expect(page.getByText('Résultat de la fixture')).toBeVisible();
   await nav.getByRole('button',{name:'Fichiers'}).click();
   await page.getByRole('button',{name:'src',exact:true}).click();
@@ -236,7 +237,7 @@ test('création Hostinger → espace d’agents : consigne intacte, activité na
   await nav.getByRole('button',{name:'Aperçu',exact:true}).click();
   await expect(page.locator('iframe[title="Aperçu isolé du projet"]')).toHaveAttribute('sandbox','allow-scripts');
   await expect(page.frameLocator('iframe').getByRole('heading',{name:'Rendu séparé'})).toBeVisible();
-  await expect(nav.getByRole('button')).toHaveText(['Discussion','Aperçu','Versions','Fichiers']);
+  await expect(nav.getByRole('button')).toHaveText(['Activité','Fichiers','Aperçu','Versions']);
   await page.screenshot({path:info.outputPath('workspace-apercu.png')});
   await page.reload();
   await expect(page.getByRole('heading',{name:'Atelier orienté agents'})).toBeVisible();
@@ -261,7 +262,7 @@ test('actions de session et choix ponctuel ; isolation inter-espace, chemins et 
   await page.getByRole('button',{name:'Refuser l’optionnel'}).click();
   await page.getByLabel('Votre consigne').fill('Examine la référence puis compile le projet.');
   await page.getByRole('button',{name:'Envoyer',exact:true}).click();
-  await page.getByRole('button',{name:'Options avancées'}).click();
+  await page.getByRole('button',{name:'Journal',exact:true}).click();
   await expect(page.getByText('Lecture publique simulée')).toBeVisible();
   await expect(page.getByText('Autoriser webfetch ?')).toHaveCount(0);
   await expect(page.getByText('Autoriser build_project ?')).toBeVisible();
@@ -282,7 +283,7 @@ test('l’aperçu hors liste est refusé et le workspace reste lisible au touche
       await page.getByRole('button',{name:'Refuser l’optionnel'}).tap();
       await expect(page.getByText(/Votre aperçu apparaîtra ici/)).toBeVisible();
       await expect(page.locator('iframe')).toHaveCount(0);
-      await page.getByRole('button',{name:'Discussion',exact:true}).tap();
+      await page.getByRole('button',{name:'Activité',exact:true}).tap();
       await expect(page.getByLabel('Votre consigne')).toBeVisible();
       expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     } finally { await context.close(); }
@@ -333,7 +334,7 @@ test('une session explicitement reliée reçoit les messages du terminal du mêm
   const actual=page.waitForRequest(r=>r.method()==='POST' && new URL(r.url()).pathname===path);
   await terminal.getByRole('button',{name:'Envoyer',exact:true}).click();
   expect((await actual).postDataJSON()).toEqual({model:'fixture/native-stack',prompt,requestId:expect.any(String)});
-  await terminal.getByRole('button',{name:'Options avancées'}).click();
+  await terminal.getByRole('button',{name:'Journal',exact:true}).click();
   await expect(terminal.getByText('Lecture publique simulée')).toBeVisible();
   await expect(terminal.getByText('Autoriser webfetch ?')).toHaveCount(0);
   await page.getByRole('navigation',{name:'Mon site',exact:true}).getByRole('button',{name:'Fichiers',exact:true}).click();
@@ -363,7 +364,7 @@ test('AI Builder : sélectionner un modèle au premier envoi, puis en changer sa
   });
   await page.goto(project.editor);
   await page.getByRole('button',{name:'Refuser l’optionnel'}).click();
-  await page.getByRole('button',{name:'Options avancées'}).click();
+  await expect(page.getByRole('button',{name:'Options avancées'})).toHaveCount(0);
   for (const i of [28,17]) {
     const profile=page.getByRole('combobox',{name:'Agent',exact:true});
     await chooseOption(page,profile,i===28?'Plan':'HWS Web Architect');
