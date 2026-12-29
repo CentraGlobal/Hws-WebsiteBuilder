@@ -5,7 +5,7 @@
   "compatibility_flags":["nodejs_compat"],
   "workers_dev":false,"preview_urls":false,
   "d1_databases":[{"binding":"TEST_MESSAGES","database_name":"hws-site-builder-memory-test","database_id":"00000000-0000-4000-8000-000000000003"}],
-  "durable_objects":{"bindings":[{"name":"SITES","class_name":"TestProject"}]},
-  "migrations":[{"tag":"v1","new_sqlite_classes":["TestProject"]}],
-  "r2_buckets":[{"binding":"PRIVATE_FILES","bucket_name":"hws-site-builder-testing"}]
+  "durable_objects":{"bindings":[{"name":"SITES","class_name":"TestProject"},{"name":"GENERATION_QUEUE","class_name":"GenerationQueue"}]},
+  "migrations":[{"tag":"v1","new_sqlite_classes":["TestProject"]},{"tag":"v2","new_sqlite_classes":["GenerationQueue"]}],
+  "r2_buckets":[{"binding":"PRIVATE_FILES","bucket_name":"hws-site-builder-testing"},{"binding":"ARCHIVES","bucket_name":"hws-site-builder-archives-testing"}]
 }

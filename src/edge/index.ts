@@ -16,6 +16,10 @@ import {accountRoute,authorizedRequest,identityService,stagingSession} from './a
 import { addTopup, commerceMode, debit, developmentProjectLimit, getSubscription, revokeTopup, settle, status, updateSubscription, wallet, type SubscriptionState } from './commerce';
 import { signedEvent, stripeAction, stripeConfig, StripeClient, type StripeEnv } from './stripe';
 import { chargeIds, type Charge, type CommerceSummary } from '../site/commerce';
+import {chargeRequest,finishRequest,hold,complete,budget,parsePolicy} from './metering';
+import {eventSchema,intervene,overview,recordEvent,suspended,workspace as workspaceKey,type OpsEnv} from './operations';
+import {acceptsHost,manageDomain,mappedHost} from './domains';
+import type {Domain} from '../site/domains';
 import { FileRoutes, isFilesRoute } from './files';
 import { reviewRelease } from './review';
 import { BuildRunner, buildCatalog, buildKey, buildPending, buildingModel, queuedBuild } from './build';
@@ -33,7 +37,7 @@ import {storeMessages} from './conversations';
 type JobMessage = { object: string; job: string };
 const jobMessage = z.strictObject({ object: z.string().regex(/^[a-f0-9]{64}$/), job: z.uuid() });
 type StoredJob = { status: PublishJob; snapshot: Draft; origin: string; deliveries: number };
-type Env = ChatEnv & AuthEnv & StripeEnv & AutomationEnv & { ASSETS: Fetcher; WORKSPACES: DurableObjectNamespace<Workspace>; PROJECT_DIRECTORIES: DurableObjectNamespace<ProjectDirectory>; DRAFT_FILES: R2Bucket; PUBLIC_FILES: R2Bucket; PUBLISH_QUEUE: Queue<JobMessage>; HWS_COMMERCE?: string; HWS_LOCAL_MULTISITE?: string; HWS_TEST_PROJECTS?: string; HWS_TEST_LEGACY_AI?: string };
+type Env = ChatEnv & AuthEnv & StripeEnv & AutomationEnv & OpsEnv & { ASSETS: Fetcher; WORKSPACES: DurableObjectNamespace<Workspace>; PROJECT_DIRECTORIES: DurableObjectNamespace<ProjectDirectory>; DRAFT_FILES: R2Bucket; PUBLIC_FILES: R2Bucket; PUBLISH_QUEUE: Queue<JobMessage>; HWS_COMMERCE?: string; HWS_LOCAL_MULTISITE?: string; HWS_TEST_PROJECTS?: string; HWS_TEST_LEGACY_AI?: string };
 const sessionToken = new RegExp(`(?:^|;\\s*)hws_local=(${tokenPattern})(?:;|$)`);
 const mediaRoute = new RegExp(`^/api/media/(${tokenPattern})(?:/(480))?$`);
 const revision = z.number().int().nonnegative();
@@ -334,6 +338,11 @@ type Intent = { charge: Charge; nonce: string; until: number; url?: string };
 const availableProjectRoutes = new Set(['/workspace', '/draft', '/publish', '/publication', '/media', '/source', '/versions', '/review', '/build', '/build/retry', '/vision']);
 
 export class ProjectDirectory extends DurableObject<Env> {
+  private domainChanges=new Set<string>();
+  acceptsDomain(project:string,host:string,proof:string,channel:string){
+    const kv=this.ctx.storage.kv,site=kv.get<Domain>(`domain:${project}`);
+    return site?.status==='active'&&site.host===host&&site.proof===proof&&kv.get(`channel:${project}`)===channel&&this.canDeliver()&&this.canShare(project);
+  }
   private get deployments(){return new Deployments(this.ctx.storage);}
   private target(id:string){
     const store=this.ctx.storage.kv;
@@ -346,7 +355,34 @@ export class ProjectDirectory extends DurableObject<Env> {
       agent:new AgentRuntime(this.env,scope,item.automation.placement),
       authorized:()=>this.env.HWS_REPO_SYNC==='1'&&this.canDeliver()&&this.canShare(id)};
   }
-  async alarm(){await this.deployments.alarm(id=>this.target(id));}
+  async alarm(){
+    let project:string|undefined;
+    await this.deployments.alarm(id=>{project=id;return this.target(id);});
+    if(project&&this.env.HWS_SUPPORT){
+      const job=this.ctx.storage.kv.get<{id:string;phase:string}>(`deploy:${project}`);
+      if(job&&['failed','online'].includes(job.phase))await this.report({project,id:job.id,kind:job.phase==='online'?'online':'publication_failed'});
+    }
+  }
+  supportSummary(){return overview(this.ctx.storage.kv,Date.now());}
+  canCloseAccount(){
+    const kv=this.ctx.storage.kv,sub=getSubscription(kv);
+    return (!sub||sub.status==='ended')&&(kv.get<Intent>('commerce:intent:subscription')?.until??0)<Date.now()&&!(kv.get<DirectoryEntry[]>('projects')?.length);
+  }
+  supportAction(value:unknown){this.ctx.storage.transactionSync(()=>intervene(this.ctx.storage.kv,value,Date.now()));}
+  async report(value:unknown){
+    const event=eventSchema.parse(value),kv=this.ctx.storage.kv;
+    if(!this.canShare(event.project))return false;
+    if(!this.ctx.storage.transactionSync(()=>recordEvent(kv,event)))return true;
+    const owner=kv.get<string>('ops:owner');
+    if(owner&&this.env.HWS_SUPPORT){
+      const type=event.kind==='ready'||event.kind==='online'?event.kind:'incident';
+      const notify=this.env.HWS_SUPPORT;
+      this.ctx.waitUntil(Promise.all((type==='incident'?[true,false]:[false]).map(async staff=>{
+        if(!await notify.send(owner,type,staff).catch(()=>false))this.ctx.storage.transactionSync(()=>recordEvent(kv,{id:crypto.randomUUID(),project:event.project,kind:'email_failed'}));
+      })));
+    }
+    return true;
+  }
   canSync(project:string,rid:string,operation:string){
     return !!this.target(project)?.authorized()&&this.deployments.permits(project,rid,operation);
   }
@@ -360,7 +396,7 @@ export class ProjectDirectory extends DurableObject<Env> {
     }
     return access;
   }
-  canDeliver() { return status(this.ctx.storage.kv, commerceMode(this.env), Date.now(), false).canPublish; }
+  canDeliver(id?:string) {return !suspended(this.ctx.storage.kv)&&(!id||this.canShare(id))&&status(this.ctx.storage.kv, commerceMode(this.env), Date.now(), false).canPublish; }
   canShare(id:string){
     return !!this.ctx.storage.kv.get<DirectoryEntry[]>('projects')?.some(p=>p.id===id&&!p.archived);
   }
@@ -369,11 +405,27 @@ export class ProjectDirectory extends DurableObject<Env> {
   private get agentRuntime() { return new AgentRuntime(this.env, this.ctx.id.toString()); }
   canRunAgent(project:string) {
     const kv=this.ctx.storage.kv;
-    return status(kv,commerceMode(this.env),Date.now(),false).canEdit &&
+    return !suspended(kv)&&status(kv,commerceMode(this.env),Date.now(),false).canEdit &&
       !!kv.get<DirectoryEntry[]>('projects')?.some(p=>p.id===project&&!p.archived);
+  }
+  private billingNotification(kind:'billing'|'incident'){
+    const service=this.env.HWS_SUPPORT,owner=this.ctx.storage.kv.get<string>('ops:owner');
+    if(service&&owner)this.ctx.waitUntil(service.send(owner,kind,false).catch(()=>false));
   }
   private get legacyFixture() {
     return legacyAiFixture(this.env);
+  }
+  reserveStep(value:unknown){
+    const request=chargeRequest.parse(value),policy=parsePolicy(this.env.HWS_METER_POLICY);
+    if(!policy||this.env.HWS_STUDIO_ONLY==='1')return 'blocked';
+    try{return this.ctx.storage.transactionSync(()=>{
+      if(!this.canRunAgent(request.project))return 'blocked';
+      return hold(this.ctx.storage.kv,policy,request,Date.now());
+    });}catch(error){if(error instanceof HttpError&&error.status===402)return 'credits';throw error;}
+  }
+  finishStep(value:unknown){
+    const request=finishRequest.parse(value);
+    return this.ctx.storage.transactionSync(()=>complete(this.ctx.storage.kv,request,Date.now()));
   }
   reserve(id: string, model: string, cost: number) {
     try {
@@ -389,12 +441,20 @@ export class ProjectDirectory extends DurableObject<Env> {
   }
   finalize(id: string, success: boolean) { this.ctx.storage.transactionSync(() => settle(this.ctx.storage.kv, id, success, Date.now())); }
   renew(sub: SubscriptionState) {
-    this.ctx.storage.transactionSync(() => {
-      if (updateSubscription(this.ctx.storage.kv, sub, Date.now())) this.ctx.storage.kv.delete('commerce:intent:subscription');
+    const changed=this.ctx.storage.transactionSync(() => {
+      const kv=this.ctx.storage.kv,previous=getSubscription(kv);
+      if(!updateSubscription(kv,sub,Date.now()))return false;
+      kv.delete('commerce:intent:subscription');
+      return previous?.status!==sub.status||previous?.plan!==sub.plan||previous?.until!==sub.until;
     });
+    if(changed)this.billingNotification(sub.status==='active'?'billing':'incident');
   }
   creditPack(id: string, customer: string, at: number) {
-    this.ctx.storage.transactionSync(() => { if (addTopup(this.ctx.storage.kv, id, customer, at, Date.now())) this.ctx.storage.kv.delete('commerce:intent:credits'); });
+    const added=this.ctx.storage.transactionSync(() => {
+      if(!addTopup(this.ctx.storage.kv,id,customer,at,Date.now()))return false;
+      this.ctx.storage.kv.delete('commerce:intent:credits');return true;
+    });
+    if(added)this.billingNotification('billing');
   }
   removePack(id: string) { this.ctx.storage.transactionSync(() => revokeTopup(this.ctx.storage.kv, id)); }
 
@@ -411,8 +471,9 @@ export class ProjectDirectory extends DurableObject<Env> {
     const customer = getSubscription(kv)?.customer;
     if (url.pathname === '/api/commerce' && request.method === 'GET') {
       const { packs, credits, usage } = wallet(kv, now);
-      const enabled = !!config && canManage ? chargeIds.filter(id => id === 'credits' ? access.status === 'active' && !!customer : access.status !== 'active' && access.status !== 'past_due') : [];
-      return json({ ...access, credits: commerceMode(this.env) ? credits : null, packs, usage, enabled, canManage, hasPortal: !!config && canManage && !!customer,
+      const enabled = !!config && canManage && !suspended(kv) ? chargeIds.filter(id => id === 'credits' ? access.status === 'active' && !!customer : access.status !== 'active' && access.status !== 'past_due') : [];
+      const policy=parsePolicy(this.env.HWS_METER_POLICY);
+      return json({ ...access,...(suspended(kv)?{suspended:true,canPublish:false,canEdit:false}:{}), budget:policy?budget(kv,policy,now):undefined,credits: commerceMode(this.env) ? credits : null, packs, usage, enabled, canManage, hasPortal: !!config && canManage && !!customer,
         projects: kv.get<DirectoryEntry[]>('projects')?.length ?? 0 } satisfies CommerceSummary);
     }
     if (!canManage && workspace) throw new HttpError(403, 'Seul le propriétaire peut gérer la facturation.');
@@ -423,7 +484,7 @@ export class ProjectDirectory extends DurableObject<Env> {
       const { charge } = z.strictObject({ charge: z.enum(chargeIds) }).parse(await readJson(request));
       // Recheck after body parsing; subscription changes can occur while reading a request.
       const latest = this.access();
-      if (charge === 'credits' ? latest.status !== 'active' || !customer : latest.status === 'active' || latest.status === 'past_due') throw new HttpError(409, 'Cette opération n’est pas disponible pour votre abonnement.');
+      if (suspended(kv)||getSubscription(kv)?.customer!==customer||(charge === 'credits' ? latest.status !== 'active' || !customer : latest.status === 'active' || latest.status === 'past_due')) throw new HttpError(409, 'Cette opération n’est pas disponible pour votre abonnement.');
       if (this.commercePending) throw new HttpError(409, 'Un paiement est en préparation. Réessayez dans un instant.');
       const key = `commerce:intent:${charge === 'credits' ? 'credits' : 'subscription'}`;
       const pending = kv.get<Intent>(key);
@@ -492,6 +553,9 @@ export class ProjectDirectory extends DurableObject<Env> {
   private async route(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const store = this.ctx.storage.kv;
+    if(suspended(store)&&!url.pathname.endsWith('/automation/abort')&&!['/api/commerce','/api/commerce/portal'].includes(url.pathname))throw new HttpError(403,'Espace suspendu. Contactez HWS.');
+    const owner=request.headers.get('X-HWS-Trusted-Workspace');
+    if(this.env.HWS_SUPPORT&&owner&&this.env.PROJECT_DIRECTORIES.idFromName(`hws:${owner}`).toString()===this.ctx.id.toString()&&!store.get('ops:owner'))store.put('ops:owner',owner);
     if (url.pathname === '/api/models' && request.method === 'GET') return json(await buildCatalog(this.env));
     if (url.pathname === '/api/automation' && request.method === 'GET') {
       if (this.legacyFixture) return json({ mode: 'legacy-fixture' } satisfies AutomationAvailability);
@@ -574,6 +638,14 @@ export class ProjectDirectory extends DurableObject<Env> {
     }
     if (item.archived) throw new HttpError(423, 'Ce projet est archivé. Restaurez-le depuis le tableau de bord.');
     const runtime=new AgentRuntime(this.env,this.ctx.id.toString(),item.automation?.placement);
+    if(path==='/automation/domain'){
+      const channel=store.get<string>(`channel:${id}`);
+      if(!channel||!item.automation||!this.env.HWS_CUSTOM_ZONE||this.env.HWS_STUDIO_ONLY==='1'||request.headers.get('X-HWS-Trusted-Role')!=='owner'||!['GET','POST'].includes(request.method))throw new HttpError(403,'Domaine non disponible.');
+      if(this.domainChanges.has(id))throw new HttpError(409,'Vérification en cours.');
+      this.domainChanges.add(id);
+      try{return json(await manageDomain(this.env,this.env.PUBLIC_FILES,store,{channel,project:id,scope:this.ctx.id.toString()},request.method==='POST'?await readJson(request,1024):undefined,()=>this.canDeliver()&&this.canShare(id)));}
+      finally{this.domainChanges.delete(id);}
+    }
     if (path==='/automation/hosting') {
       const zone=deliveryZone(this.env);
       const owner=zone==='localhost'&&this.env.HWS_ACCOUNTS!=='1'||request.headers.get('X-HWS-Trusted-Role')==='owner';
@@ -582,14 +654,14 @@ export class ProjectDirectory extends DurableObject<Env> {
         :!this.access().canPublish?'La publication nécessite une offre d’hébergement active.'
         :!zone?'Le domaine de diffusion n’est pas encore configuré.'
         :zone!=='localhost'&&(!item.automation||this.env.HWS_REPO_SYNC!=='1')?'La synchronisation du site doit être configurée par HWS.':undefined;
-      const canPublish=()=>!blockedReason&&this.access().canPublish;
+      const canPublish=()=>!blockedReason&&this.canDeliver();
       const hostKey=`channel:${id}`;
       const host=store.get<string>(hostKey);
       if(!zone&&request.method!=='GET')throw new HttpError(503,'Domaine de diffusion non configuré.');
       if(!zone||!host&&request.method==='GET') return json({canPublish:canPublish(),blockedReason,generation:0,history:[]});
       const channelHost=host??(zone!=='localhost'&&this.env.HWS_DEMO_PROJECT===id?demoKey(id):crypto.randomUUID());
       const channel={host:channelHost,scope:this.ctx.id.toString(),project:id,origin:channelOrigin(this.env,id,channelHost,zone,url.port)};
-      if(request.method==='GET')return json({...this.deployments.status(id,await hostingStatus(this.env.PUBLIC_FILES,channel,canPublish())),blockedReason});
+      if(request.method==='GET')return json({...this.deployments.status(id,await hostingStatus(this.env.PUBLIC_FILES,channel,canPublish())),blockedReason,domains:!!this.env.HWS_CUSTOM_ZONE&&canPublish()});
       if(request.method!=='POST'||!canPublish())throw new HttpError(403,'Seul le propriétaire d’une offre active peut publier.');
       const input=publicationDecision.parse(await readJson(request,1024));
       if(!host&&store.get(hostKey))throw new HttpError(409,'Actualisez avant de publier.');
@@ -629,9 +701,9 @@ export class ProjectDirectory extends DurableObject<Env> {
 const robots = () => new Response('User-agent: *\nDisallow: /\n', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
 const closed = () => new Response('Service non configuré.', { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
 const commerceApi = (path: string) => ['/api/commerce', '/api/commerce/checkout', '/api/commerce/portal'].includes(path);
-const publicAccountCheck = (env: Env) => commerceMode(env) ? async (account?: string) => {
+const publicAccountCheck = (env: Env) => commerceMode(env) ? async (account?: string,project?:string) => {
   if (!account) return false;
-  try { return await env.PROJECT_DIRECTORIES.get(env.PROJECT_DIRECTORIES.idFromString(account)).canDeliver(); }
+  try { return await env.PROJECT_DIRECTORIES.get(env.PROJECT_DIRECTORIES.idFromString(account)).canDeliver(project); }
   catch { return false; }
 } : undefined;
 
@@ -656,6 +728,19 @@ async function stripeWebhook(request: Request, env: Env) {
 }
 
 async function handleEditor(request: Request, url: URL, env: Env, local: boolean): Promise<Response> {
+  if(!local&&env.HWS_STUDIO_ONLY!=='1'&&env.HWS_TERMS_VERSION){
+    if(request.method==='GET'&&['/conditions','/confidentialite'].includes(url.pathname)){
+      const link=new URL((url.pathname==='/conditions'?env.HWS_TERMS_URL:env.HWS_PRIVACY_URL)??'');
+      if(link.protocol!=='https:'||link.username||link.password)return closed();
+      return Response.redirect(link.href,302);
+    }
+    if(request.method==='GET'&&url.pathname==='/assistance')return new Response(`Assistance HWS et demandes relatives à vos données : ${z.email().parse(env.HWS_SUPPORT_EMAIL)}. Ne communiquez aucun mot de passe ni code de vérification.`,{headers:{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store'}});
+    if(request.method==='POST'&&url.pathname==='/api/account/remove'){
+      if(request.headers.get('Origin')!==url.origin)throw new HttpError(403,'Origine refusée.');
+      const actor=await authenticate(request,identityService(env,false));
+      if(actor.role!=='owner'||!await env.PROJECT_DIRECTORIES.getByName(`hws:${actor.workspaceId}`).canCloseAccount())throw new HttpError(409,'Un abonnement ou des sites sont encore liés à votre compte. Contactez l’assistance HWS pour leur clôture.');
+    }
+  }
   if(url.pathname==='/recette'||url.pathname.startsWith('/recette/'))return closed();
   const staging=!local&&env.HWS_STUDIO_ONLY==='1'?await stagingSession(request,env):null;
   if(staging){
@@ -706,6 +791,13 @@ function agentAccess(env:Env,value:unknown) {
   const input=accessRequest.parse(value);
   return env.PROJECT_DIRECTORIES.get(env.PROJECT_DIRECTORIES.idFromString(input.scope)).canRunAgent(input.project);
 }
+function replicateConversation(env:Env,rows:unknown){
+  if(!env.HWS_CONVERSATIONS)throw new Error('D1 indisponible');
+  return storeMessages(env.HWS_CONVERSATIONS,rows,async(scope,project)=>{
+    const directory=env.PROJECT_DIRECTORIES.get(env.PROJECT_DIRECTORIES.idFromString(scope));
+    return directory.canShare(project);
+  });
+}
 export class DemoDelivery extends WorkerEntrypoint<Env> {
   async fetch(request:Request){
     const clean=demoRequest(request),id=this.env.HWS_DEMO_PROJECT;
@@ -715,15 +807,40 @@ export class DemoDelivery extends WorkerEntrypoint<Env> {
   }
 }
 export class AgentAccess extends WorkerEntrypoint<Env> {
+  report(value:unknown){
+    const {scope,...event}=eventSchema.extend({scope:accessRequest.shape.scope}).parse(value);
+    return this.env.PROJECT_DIRECTORIES.get(this.env.PROJECT_DIRECTORIES.idFromString(scope)).report(event);
+  }
+  reserveStep(value:unknown){
+    const {scope,...request}=chargeRequest.extend({scope:accessRequest.shape.scope}).parse(value);
+    return this.env.PROJECT_DIRECTORIES.get(this.env.PROJECT_DIRECTORIES.idFromString(scope)).reserveStep(request);
+  }
+  finishStep(value:unknown){
+    const {scope,...request}=finishRequest.extend({scope:accessRequest.shape.scope}).parse(value);
+    return this.env.PROJECT_DIRECTORIES.get(this.env.PROJECT_DIRECTORIES.idFromString(scope)).finishStep(request);
+  }
   canSync(value:unknown){
     const {scope,project,rid,operation}=accessRequest.extend({rid:z.uuid(),operation:z.uuid()}).parse(value);
     return this.env.PROJECT_DIRECTORIES.get(this.env.PROJECT_DIRECTORIES.idFromString(scope)).canSync(project,rid,operation);
   }
   allowed(input:z.infer<typeof accessRequest>){return agentAccess(this.env,input);}
   async appendMessages(rows:unknown) {
-    if(!this.env.HWS_CONVERSATIONS)throw new Error('D1 indisponible');
-    return storeMessages(this.env.HWS_CONVERSATIONS,rows);
+    return replicateConversation(this.env,rows);
   }
+}
+
+// Only bound to the Access-protected operator service, never to a model or route.
+export class Operations extends WorkerEntrypoint<Env>{
+  async list(cursor:string){
+    if(!this.env.HWS_SUPPORT||cursor&&!workspaceKey.safeParse(cursor).success)throw new Error('Unavailable');
+    const users=await this.env.HWS_SUPPORT.list(cursor);
+    return Promise.all(users.map(async user=>{
+      const {access,events,suspended,projects,wallet}=await this.env.PROJECT_DIRECTORIES.getByName(`hws:${user.id}`).supportSummary();
+      return {...user,status:suspended?'suspended':access.status,sites:projects.length,credits:wallet.credits,incidents:events.filter(e=>!e.resolved&&!['online','ready'].includes(e.kind)).length};
+    }));
+  }
+  async inspect(id:string){return this.env.PROJECT_DIRECTORIES.getByName(`hws:${workspaceKey.parse(id)}`).supportSummary();}
+  async act(id:string,input:unknown){await this.env.PROJECT_DIRECTORIES.getByName(`hws:${workspaceKey.parse(id)}`).supportAction(input);}
 }
 
 export default {
@@ -735,7 +852,7 @@ export default {
       try {
         if(url.pathname==='/__hws_conversations') {
           if(!env.HWS_CONVERSATIONS)return closed();
-          return json(await storeMessages(env.HWS_CONVERSATIONS,await readJson(request,1_200_000)));
+          return json(await replicateConversation(env,await readJson(request,1_200_000)));
         }
         return json({allowed:await agentAccess(env,await readJson(request,2048))});
       }catch{return closed();}
@@ -747,6 +864,13 @@ export default {
       return deliverSite(env.PUBLIC_FILES,request,match[1],publicAccountCheck(env)??(async()=>true),local).catch(()=>closed());
     }
     const mode = matchRuntime(url, env);
+    if(mode==='closed'&&liveRuntime(env)?.published&&url.protocol==='https:'&&acceptsHost(env,url.hostname)){
+      try{
+        const mapping=await mappedHost(env.PUBLIC_FILES,url.hostname);if(!mapping)return closed();
+        const directory=env.PROJECT_DIRECTORIES.get(env.PROJECT_DIRECTORIES.idFromString(mapping.scope));
+        return await deliverSite(env.PUBLIC_FILES,request,mapping.channel,async scope=>scope===mapping.scope&&directory.acceptsDomain(mapping.project,url.hostname,mapping.proof,mapping.channel),false,mapping.project);
+      }catch{return closed();}
+    }
     if (mode === 'closed') return closed();
     const start = performance.now();
     const response = mode === 'delivery'

@@ -35,14 +35,29 @@ export function projectStore(storage){
     const rows=sql('SELECT seq,id,speaker,text,at FROM messages WHERE seq<? ORDER BY seq DESC LIMIT 9',before).toArray();
     return {messages:rows.slice(0,8).reverse(),before:rows.length>8?rows[7].seq:null,source:'runtime'};
   }
-  async function replicate(service){
+  async function replicate(service,now=Date.now()){
+    const retry=get('replica-retry');
+    if(retry?.at>now)return retry.at;
     const s=get('state');if(!s)return;
     const rows=sql('SELECT seq,id,speaker,text,at FROM messages WHERE delivered=0 ORDER BY seq LIMIT 8').toArray();
     if(!rows.length)return;
-    const result=await service.appendMessages(rows.map(row=>({...row,scope:s.scope,project:s.id})));
-    if(result?.stored!==true)throw Error('Replica unavailable');
-    sql('UPDATE messages SET delivered=1 WHERE delivered=0 AND seq<=?',rows.at(-1).seq);
-    return rows.length===8;
+    try{
+      const result=await service.appendMessages(rows.map(row=>({...row,scope:s.scope,project:s.id})));
+      if(result?.stored!==true)throw Error('Replica unavailable');
+    }catch{
+      // Never persist the RPC error: it may contain message data. The private
+      // outbox stays authoritative even across eviction or a lost acknowledgment.
+      const failures=Math.min(8,(retry?.failures??0)+1);
+      const delay=Math.min(3600000,30000*2**(failures-1));
+      const at=now+Math.floor(delay*(0.9+Math.random()*0.1));
+      atomic(()=>put('replica-retry',{failures,at}));
+      return at;
+    }
+    atomic(()=>{
+      sql('UPDATE messages SET delivered=1 WHERE delivered=0 AND seq<=?',rows.at(-1).seq);
+      remove('replica-retry');
+    });
+    return rows.length===8?now+1000:undefined;
   }
   return {get,put,remove,atomic,briefs,message,conversation,replicate,
     receipt:id=>sql('SELECT digest FROM receipts WHERE id=?',id).toArray()[0]?.digest,

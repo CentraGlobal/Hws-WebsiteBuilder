@@ -45,6 +45,7 @@ export async function accountRoute(req:Request,env:AuthEnv,local:boolean,canShar
   const data=status?undefined:commands[op as Command].safeParse(await readJson(req,4096));
   if(data&&!data.success)throw new HttpError(422,'Vérifiez les champs, le code et la longueur du mot de passe.');
   const headers=new Headers({'Content-Type':'application/json',Cookie:req.headers.get('Cookie')??'',Origin:url.origin});
+  if(!local&&req.headers.has('CF-Connecting-IP'))headers.set('X-HWS-IP',req.headers.get('CF-Connecting-IP')!);
   const context=req.headers.get('X-HWS-Context');if(context)headers.set('X-HWS-Context',context);
   try {
     const service=identityService(env,local);
@@ -68,7 +69,7 @@ export async function accountRoute(req:Request,env:AuthEnv,local:boolean,canShar
     }
     const response=accountReply.parse(JSON.parse(new TextDecoder().decode(await readBytes(result,128000))));
     if(status?response.profile===undefined:!response.step)throw offline();
-    const out=json({enabled:true,...response});
+    const out=json({enabled:true,...response,...(status&&env.HWS_TERMS_VERSION?{termsVersion:env.HWS_TERMS_VERSION}:{})});
     for(const cookie of result.headers.getSetCookie()){
       if(!/;\s*HttpOnly\b/i.test(cookie)||/;\s*Domain=/i.test(cookie)||(!local&&(!/;\s*Secure\b/i.test(cookie)||!/;\s*SameSite=(Strict|Lax)\b/i.test(cookie))))throw offline();
       out.headers.append('Set-Cookie',cookie);

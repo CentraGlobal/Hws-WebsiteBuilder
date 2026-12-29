@@ -6,7 +6,7 @@ import { Dialog } from './components';
 import './commerce.css';
 
 const format = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium' });
-const source = { trial: 'Essai', hosting: 'Crédits de bienvenue', topup: 'Recharge' };
+const source = { trial: 'Essai', hosting: 'Crédits de bienvenue', topup: 'Recharge',adjustment:'Ajustement HWS' };
 const states = { pending: 'En attente', spent: 'Débit confirmé', returned: 'Rendus' };
 
 export function OfferView({ access, reload }: { access?: CommerceSummary; reload: () => Promise<void> }) {
@@ -43,7 +43,7 @@ export function OfferView({ access, reload }: { access?: CommerceSummary; reload
       <div className="commerce-stats"><div><span>Sites dans l’espace</span><strong>{access.projects} / {access.limit}</strong><small>Archives incluses</small></div><div><span>Crédits disponibles</span><strong>{access.credits ?? '—'}</strong><small>{access.credits === null ? 'Non décomptés dans cet espace' : 'Solde partagé entre les projets'}</small></div></div>
       {access.status === 'trial' && <p className="commerce-note"><CircleAlert size={16}/> Aperçu privé uniquement. L’essai se termine le {format.format(access.until!)}.</p>}
       {['expired', 'past_due'].includes(access.status) && <p className="commerce-note"><CircleAlert size={16}/> Vos brouillons sont conservés. La mise en ligne reprend avec un hébergement actif.</p>}
-      {access.status === 'active' && <p className="commerce-ok"><Check size={16}/> Publication incluse. Période payée jusqu’au {format.format(access.until!)}.</p>}
+      {access.suspended?<p role="alert">Espace suspendu. La gestion de votre abonnement reste accessible. <a href="/assistance">Contacter HWS</a></p>:access.status === 'active' && <p className="commerce-ok"><Check size={16}/> Publication incluse. Période payée jusqu’au {format.format(access.until!)}.</p>}
       {access.hasPortal && <button className="button secondary" type="button" onClick={() => open('portal')}><CreditCard size={16}/> Gérer abonnement et factures <ArrowUpRight size={15}/></button>}
     </section>
     <section className="commerce-panel" aria-label="Offres d’hébergement">
@@ -57,9 +57,12 @@ export function OfferView({ access, reload }: { access?: CommerceSummary; reload
     </section>
     <section className="commerce-panel" aria-label="Crédits et consommation">
       <div className="commerce-group"><h2><Wallet size={18}/> Crédits et consommation</h2>{access.enabled.includes('credits') && <button className="button secondary" type="button" onClick={() => open('credits')}>Recharger {topup.credits} crédits</button>}</div>
+      {access.budget&&<p>Depuis minuit UTC : {access.budget.used} / {access.budget.daily} crédits, réservations incluses. Plafond par mission : {access.budget.mission}. {access.budget.pending} opération(s) en attente.</p>}
+      {access.budget&&<details><summary>Tarifs des modèles en crédits</summary><p className="muted small">Une mission peut nécessiter plusieurs appels. Chaque appel réserve le maximum indiqué, puis le débit est arrondi au crédit supérieur. Une consommation incertaine reste en attente de vérification.</p>
+        <ul className="commerce-ledger">{access.budget.prices.map(p=><li key={p.model}><span>{p.model}<br/>{p.inputPerThousand} en entrée · {p.outputPerThousand} en sortie pour 1 000 jetons</span><b>Réservation : {p.reserve}</b></li>)}</ul></details>}
       <p className="muted small">Le coût de la demande dépend du modèle choisi. Les recharges expirent après {topup.days} jours.</p>
       {!!access.packs.length && <ul className="commerce-ledger">{access.packs.map((pack, i) => <li key={`${pack.kind}-${i}`}><span>{source[pack.kind]} · {pack.expiresAt ? `jusqu’au ${format.format(pack.expiresAt)}` : 'sans date de péremption'}</span><b>{pack.balance} crédits</b></li>)}</ul>}
-      {!!access.usage.length && <ul className="commerce-ledger">{access.usage.map(item => <li key={item.id}><span>{item.model} · {format.format(item.at)}</span><b>{item.units} · {states[item.state]}</b></li>)}</ul>}
+      {!!access.usage.length && <ul className="commerce-ledger">{access.usage.map(item => <li key={item.id}><span>{item.model} · {format.format(item.at)}{item.input!==undefined&&<small> · {item.input} jetons reçus / {item.output} produits</small>}</span><b>{item.units} · {states[item.state]}</b></li>)}</ul>}
       {!access.usage.length && <p className="muted small">Aucune consommation enregistrée.</p>}
     </section>
     {buy && <Dialog title={buy === 'portal' ? 'Gérer la facturation' : buy === 'credits' ? 'Recharger des crédits' : `Choisir ${offers[buy].label}`} close={() => { if (!waiting) setBuy(null); }}>

@@ -73,6 +73,20 @@ function pack(rid,assets){
   const size=Buffer.alloc(4);size.writeUInt32BE(header.length);
   return {index:{entries,start:4+header.length},bytes,body:Buffer.concat([size,header,...files])};
 }
+// The same evidence is required for a new candidate and for a later read-only
+// audit of a manually built export. Basic preview checks alone are insufficient.
+export function auditIssues(report,mission){
+  const issues=[],views=report.views??[];
+  if(report.errors.length||report.overflow||!report.text.trim())issues.push(`${report.width}px: check page content, errors and overflow`);
+  for(const width of report.width===390?[320,375,390,430,768]:[1024,1366,1440,1920]){
+    if(!views.some(v=>v.width===width&&v.path===report.path))issues.push(`Missing viewport evidence ${width}`);
+  }
+  for(const view of views)for(const item of view.issues)issues.push(`${view.path} ${view.width}px: ${item}`);
+  for(const lang of mission.languages){
+    if(!views.some(v=>v.width===report.width&&(v.lang.toLowerCase()===lang.toLowerCase()||v.lang.toLowerCase().startsWith(lang.toLowerCase()+'-'))))issues.push(`No rendered ${lang} page at ${report.width}px`);
+  }
+  return issues;
+}
 export async function compile({bucket,task,s,files,directory,progress,guard,expectMedia=false,mission}){
   const started=Date.now();
   const input=await sourceFiles(bucket,s,files);guard();
@@ -100,19 +114,15 @@ export async function compile({bucket,task,s,files,directory,progress,guard,expe
   });
   if(issues.length)throw Object.assign(new ReferenceFailure(issues.join(' ').slice(0,235)),{reports,media:true});
   for(const report of reports){
-    if(report.errors.length||report.overflow||!report.text.trim())issues.push(`${report.width}px: check page content, errors and overflow`);
-    if(!mission)continue;
+    if(!mission){
+      if(report.errors.length||report.overflow||!report.text.trim())issues.push(`${report.width}px: check page content, errors and overflow`);
+      continue;
+    }
     const views=report.views??[];
     if(report.change&&(report.change.meanDelta>20||report.change.regions.some(delta=>delta>45))){
       views[0]?.warnings.push(`Large visual difference vs last preview: RGB mean ${report.change.meanDelta}, regions ${report.change.regions.join(', ')}`);
     }
-    for(const width of report.width===390?[320,375,390,430,768]:[1024,1366,1440,1920]){
-      if(!views.some(v=>v.width===width))issues.push(`Missing viewport evidence ${width}`);
-    }
-    for(const view of views)for(const item of view.issues)issues.push(`${view.path} ${view.width}px: ${item}`);
-    for(const lang of mission.languages){
-      if(!views.some(v=>v.lang.toLowerCase()===lang.toLowerCase()||v.lang.toLowerCase().startsWith(lang.toLowerCase()+'-')))issues.push(`No rendered ${lang} page at ${report.width}px`);
-    }
+    issues.push(...auditIssues(report,mission));
   }
   if(issues.length)throw Object.assign(new ReferenceFailure(issues.join(' ').slice(0,235)),{reports});
   const meta=artifactVersion.parse({rid,checks,revision:s.version,files:assets.length,bytes:bundle.bytes,
@@ -131,7 +141,7 @@ async function inspect(task,assets,options,audit){
 }
 
 // Interactions run against immutable, hash-checked bytes, not the draft or a public URL.
-export async function inspectSelected(bucket,s,options,task){
+export async function inspectSelected(bucket,s,options,task,audit){
   const version=s.versions.find(v=>v.rid===s.selected&&v.revision===s.version);
   if(!version)throw Error('Build this revision first');
   const object=await bucket.get(release(s,version.rid));
@@ -148,7 +158,7 @@ export async function inspectSelected(bucket,s,options,task){
     cursor+=size;return [path,bytes.toString('base64')];
   });
   if(cursor!==version.bytes)throw Error('Incomplete export');
-  return inspect(task,assets,options);
+  return inspect(task,assets,options,audit);
 }
 export async function download(bucket,s,op){
   const [kind,rid,width]=op.split('/');
@@ -189,6 +199,7 @@ export async function servePreview(req,bucket,s,id,origin,loadIndex=previewIndex
   const source=origin+base;
   const headers={'Content-Type':type,'Content-Security-Policy':`sandbox allow-scripts; default-src 'none'; script-src ${source} 'unsafe-inline'; style-src ${source} 'unsafe-inline'; img-src ${source} data:; media-src ${source}; font-src ${source} data:; connect-src ${source}; base-uri 'none'; form-action 'none'; worker-src 'none'`,
     'Referrer-Policy':'no-referrer','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Access-Control-Allow-Origin':'*','X-Robots-Tag':'noindex, nofollow'};
+  if(type.startsWith('text/'))headers['Content-Type']=type+'; charset=utf-8';
   if(type.startsWith('video/'))headers['Accept-Ranges']='bytes';
   if(req.method==='HEAD'||!entry.size)return new Response(null,{headers});
   const object=await bucket.get(key,{range:{offset:start+entry.offset,length:entry.size}});

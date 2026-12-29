@@ -7,9 +7,10 @@ export type Model = {
 };
 export type CatalogEnv = {
   AI?:Pick<Ai,'models'|'run'|'gateway'>; AI_GATEWAY_ID?:string; AI_MODE?:string;
-  HWS_CHAT_SCHEMAS?:string[]; HWS_EXTERNAL_MODELS?:string[];
+  HWS_CHAT_SCHEMAS?:string[]; HWS_EXTERNAL_MODELS?:string[]; HWS_METERED?:string;HWS_MODEL_LIMITS?:Record<string,{maxInput:number;maxOutput:number}>;
 };
 export const gateway='hws-site-builder-staging';
+export const gatewayFor=(env:CatalogEnv)=>env.HWS_METERED==='1'?'hws-site-builder-production':gateway;
 const enabled=(value:unknown)=>value===true||value==='true';
 const positive=(value:unknown)=>Number.isSafeInteger(Number(value))&&Number(value)>0?Number(value):undefined;
 const specialized='Usage spécialisé : les agents ont besoin d’un modèle de texte.';
@@ -105,7 +106,7 @@ async function discoverGateway(fetcher:typeof fetch){
 const cache=new WeakMap<NonNullable<CatalogEnv['AI']>,{expires:number;data:Inventory}>();
 export async function inventory(env:CatalogEnv,fetcher:typeof fetch=fetch,usePartialCache=false):Promise<Inventory>{
   const ai=env.AI;
-  if(!ai||typeof ai.run!=='function'||env.AI_GATEWAY_ID!==gateway||!['workers-ai-catalog','workers-ai'].includes(env.AI_MODE??''))throw Error('Workers AI non configuré');
+  if(!ai||typeof ai.run!=='function'||env.AI_GATEWAY_ID!==gatewayFor(env)||!['workers-ai-catalog','workers-ai'].includes(env.AI_MODE??''))throw Error('Workers AI non configuré');
   let data=cache.get(ai);
   // An explicit catalogue check must see recovery immediately, even in a warm Worker.
   if(!data||data.expires<=Date.now()||(!usePartialCache&&data.data.catalogStatus!=='complete')){
@@ -126,5 +127,10 @@ export async function inventory(env:CatalogEnv,fetcher:typeof fetch=fetch,usePar
     models.push({id,provider:id.split('/')[0],label:id.slice(id.indexOf('/')+1,140),task:'Chat · clé fournisseur',vision:false,outputTokens:8192,transport:'byok',toolSupport:'unverified',
       unavailableReason:typeof ai.gateway==='function'?undefined:'Passerelle fournisseur indisponible.'});
   }
-  return {models:models.sort((a,b)=>a.id.localeCompare(b.id)),catalogStatus:data.data.catalogStatus};
+  const priced=env.HWS_METERED!=='1'?models:models.map(m=>{
+    const limit=env.HWS_MODEL_LIMITS?.[m.id];
+    if(!limit||!Number.isSafeInteger(limit.maxInput)||!Number.isSafeInteger(limit.maxOutput)||limit.maxOutput<=0||limit.maxOutput>8192||!m.contextTokens||m.contextTokens>limit.maxInput)return {...m,unavailableReason:'Tarification ou plafond de contexte indisponible.'};
+    return {...m,outputTokens:Math.min(m.outputTokens,limit.maxOutput)};
+  });
+  return {models:priced.sort((a,b)=>a.id.localeCompare(b.id)),catalogStatus:data.data.catalogStatus};
 }

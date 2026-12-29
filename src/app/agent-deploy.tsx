@@ -74,6 +74,12 @@ export function usePublication(api:Api,snapshot:AutomationSnapshot|undefined,ena
   const success=!error&&phase==='online'&&status?.url&&status.current&&expected.current===status.current&&(!job||job.rid===status.current);
   const failed=phase==='failed'||phase==='online'&&!success;
   const [progress,label]=phases[failed?'failed':phase];
+  const issue=job?.incident;
+  const detail=issue==='restoration'?'Rétablissement de la version précédente non confirmé. Vérifiez le site avant toute nouvelle publication.':
+    issue==='verifying'?'La version n’a pas passé les contrôles en ligne. Consultez Versions avant de réessayer.':
+    issue==='saving'?'Enregistrement dans le dépôt privé non confirmé. Consultez Versions avant de réessayer.':
+    issue==='checking'?'Le contrôle de la version a échoué. Vérifiez le brouillon.':label;
+  const next=pending&&job?.retryAt?`Nouvelle tentative automatique à ${new Date(job.retryAt).toLocaleTimeString('fr-FR')}.`:'';
   const controls=<>
     <button type="button" className="button primary deploy-site" disabled={!busy&&(disabled||!snapshot||!status&&!error)} onClick={prepare}><CloudUpload size={17}/>{busy?'Publication…':'Publier'}</button>
     {confirm&&<Dialog title="Mettre votre site en ligne ?" close={()=>setConfirm(undefined)}>
@@ -82,7 +88,8 @@ export function usePublication(api:Api,snapshot:AutomationSnapshot|undefined,ena
       <button type="button" className="button primary" disabled={disabled||busy||confirm.rid!==snapshot?.selected} onClick={()=>void publish(confirm)}>Confirmer la publication</button>
     </Dialog>}
     {open&&<Dialog title="Mise en ligne du site" close={()=>{if(!busy||error)setOpen(false);}}>
-      {error||failed?<p role="alert">{error||label}</p>:<><p role="status">{label}</p><progress className="deploy-progress" value={progress} max={100} aria-label="Progression du déploiement"/></>}
+      {error||failed?<p role="alert">{error||detail}</p>:<><p role="status">{issue==='restoration'?'Rétablissement de la version précédente…':label} {next}</p><progress className="deploy-progress" value={progress} max={100} aria-label="Progression du déploiement"/></>}
+      {error&&<button type="button" className="button secondary" onClick={()=>{setError('');setRefresh(n=>n+1);}}>Actualiser le statut</button>}
       {success&&<a href={status.url} target="_blank" rel="noopener noreferrer" className="button primary">Ouvrir mon site <ArrowUpRight size={16}/></a>}
     </Dialog>}
   </>;

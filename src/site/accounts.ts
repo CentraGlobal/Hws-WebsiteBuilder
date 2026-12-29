@@ -10,7 +10,7 @@ const memberRole=z.enum(['viewer','editor']);
 export const principal=z.strictObject({workspaceId:id,role,projectId:z.uuid().optional(),contextId:id.optional()});
 export type Principal=z.infer<typeof principal>;
 export const commands={
-  register:z.strictObject({email,name,password}),login:z.strictObject({email,password:z.string().min(1).max(128)}),
+  register:z.strictObject({email,name,password,termsVersion:z.string().regex(/^[\w.-]{1,64}$/).optional()}),login:z.strictObject({email,password:z.string().min(1).max(128)}),
   resend:z.strictObject({email}),verify:z.strictObject({email,otp}),forgot:z.strictObject({email}),
   reset:z.strictObject({email,otp,password}),logout:z.strictObject({}),others:z.strictObject({}),
   profile:z.strictObject({name}),remove:z.strictObject({password}),

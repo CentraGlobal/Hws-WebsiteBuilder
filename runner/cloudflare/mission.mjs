@@ -59,6 +59,7 @@ export function validateReview(job,s,args){
   if(args.checks.every(c=>c.status==='missing_input'))return;
   const version=s.versions.find(v=>v.rid===s.selected&&v.revision===s.version);
   if(!version||s.build?.phase!=='ready'||s.build.revision!==s.version)throw new ReferenceFailure('Build and inspect the current revision before verifying it.');
+  if(job.mission?.intent==='audit'&&![390,1440].every(width=>job.audited?.[width]===version.rid))throw new ReferenceFailure('Run browser_session on / with empty actions at 390 and 1440. Resolve audit failures before approving this export.');
   if(job.mission?.intent==='change'&&version.rid===job.initialRelease)throw new ReferenceFailure('Build the requested changes. The selected preview predates this task.');
   if(job.mediaProblem)throw new ReferenceFailure(job.mediaProblem);
   if(job.alerts?.length&&!labels.has('Layout and regression'))throw new ReferenceFailure('Check and explain each reported difference under Layout and regression.');

@@ -2,7 +2,7 @@
 import {principal} from '../site/accounts';
 import { HttpError, readBytes } from './http';
 
-export type AuthEnv = { DEMO_MODE?: string; HWS_RUNTIME?: string; HWS_STUDIO_ORIGIN?: string; HWS_PUBLIC_ORIGIN?: string; HWS_AUTH?: Pick<Fetcher, 'fetch'>; HWS_ACCOUNTS?:string; HWS_AUTH_LOCAL_ORIGIN?:string; HWS_AUTH_LOCAL_KEY?:string; HWS_STUDIO_ONLY?:string };
+export type AuthEnv = { DEMO_MODE?: string; HWS_RUNTIME?: string; HWS_STUDIO_ORIGIN?: string; HWS_PUBLIC_ORIGIN?: string; HWS_AUTH?: Pick<Fetcher, 'fetch'>; HWS_ACCOUNTS?:string; HWS_AUTH_LOCAL_ORIGIN?:string; HWS_AUTH_LOCAL_KEY?:string; HWS_STUDIO_ONLY?:string;HWS_TERMS_VERSION?:string;HWS_TERMS_URL?:string;HWS_PRIVACY_URL?:string;HWS_SUPPORT_EMAIL?:string };
 
 function secureOrigin(raw?: string) {
   if (!raw) return null;

@@ -12,12 +12,19 @@ test('Initialisation privée sans dépendance circulaire ni ressource de donnée
   assert.equal(bootstrap.workers_dev,false);
   assert.equal(bootstrap.preview_urls,false);
   for(const key of ['routes','services','assets','vars','containers','d1_databases','r2_buckets','durable_objects'])assert.ok(!(key in bootstrap));
-  const {studio,agent,preview}=temporaryConfigs(settings);
+  const {studio,agent,preview,auth}=temporaryConfigs(settings);
   assert.equal(bootstrap.name,studio.name);
   assert.deepEqual(agent.services,[{binding:'STUDIO_ACCESS',service:bootstrap.name,entrypoint:'AgentAccess'}]);
   assert.deepEqual(studio.services,[{binding:'HWS_AUTH',service:'hws-site-builder-auth-staging'},
     {binding:'HWS_AGENT',service:agent.name,entrypoint:'StudioAgent'}]);
   assert.deepEqual(preview.services,[{binding:'RENDER',service:agent.name}]);
+  assert.deepEqual(agent.migrations,[{tag:'v1',new_sqlite_classes:['CloudProject','BuildContainer']},{tag:'v2',new_sqlite_classes:['GenerationQueue']}]);
+  assert.deepEqual(agent.durable_objects.bindings.filter(b=>b.name==='GENERATION_QUEUE'),[{name:'GENERATION_QUEUE',class_name:'GenerationQueue'}]);
+  for(const other of [studio,auth,preview])assert.ok(!other.durable_objects?.bindings.some(b=>b.name==='GENERATION_QUEUE'));
+  const enabled=temporaryConfigs({...settings,HWS_STAGING_BACKUPS:'1'});
+  assert.deepEqual(enabled.agent.services.at(-1),{binding:'BACKUP_WRITER',service:'hws-site-builder-vault-staging',entrypoint:'BackupWriter'});
+  for(const worker of [enabled.studio,enabled.preview,enabled.auth])assert.ok(!worker.services?.some(b=>b.binding==='BACKUP_WRITER'));
+  assert.throws(()=>temporaryConfigs({...settings,HWS_STAGING_BACKUPS:'yes'}));
 });
 
 test('La préproduction reste fermée par défaut, catalogue seul sur le moteur privé',()=>{

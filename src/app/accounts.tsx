@@ -12,7 +12,7 @@ const fieldData=(event:FormEvent<HTMLFormElement>)=>{event.preventDefault();retu
 const roleName={viewer:'Lecture seule',editor:'Édition',owner:'Propriétaire'};
 const password=<label>Mot de passe actuel<input type="password" name="password" autoComplete="current-password" required maxLength={128}/></label>;
 
-export default function Accounts({profile}:{profile?:Profile}){
+export default function Accounts({profile,termsVersion}:{profile?:Profile;termsVersion?:string}){
   const [step,setStep]=useState<Step>('login');
   const [email,setEmail]=useState('');
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[note,setNote]=useState('');
@@ -75,6 +75,7 @@ export default function Accounts({profile}:{profile?:Profile}){
           {!code&&<label>Adresse e-mail<input type="email" name="email" required autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)}/></label>}
           {code&&<label>Code de vérification<input name="otp" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required/></label>}
           {step==='login'?password:['register','reset'].includes(step)&&<label>Mot de passe · 12 caractères minimum<input type="password" name="password" autoComplete="new-password" minLength={12} maxLength={128} required/></label>}
+          {step==='register'&&termsVersion&&<label><span><input type="checkbox" name="termsVersion" required value={termsVersion}/> J’accepte les <a href="/conditions" target="_blank" rel="noopener noreferrer">conditions d’utilisation</a> et j’ai lu la <a href="/confidentialite" target="_blank" rel="noopener noreferrer">politique de confidentialité</a>.</span></label>}
           <button className="button primary" disabled={busy}>{busy?'Vérification…':step==='login'?'Se connecter':step==='forgot'?'Recevoir le code':step==='register'?'Créer mon compte':'Confirmer'}<ArrowRight size={16}/></button>
         </form>
         {step==='login'?<div className="account-line"><button className="button quiet" disabled={busy} onClick={()=>go('forgot')}>Mot de passe oublié ?</button><button className="button quiet" disabled={busy} onClick={()=>go('register')}>Créer un compte</button></div>:
@@ -84,6 +85,7 @@ export default function Accounts({profile}:{profile?:Profile}){
     </main>:<main className="account-settings">
       <div className="account-line"><a className="button quiet" href="/"><ArrowLeft size={16}/>Mes sites</a><button disabled={busy} className="button secondary" onClick={()=>void submit('logout')}><LogOut size={16}/>Déconnexion</button></div>
       <h1>Mon compte</h1>{alerts}
+      {termsVersion&&<div className="account-line"><a href="/conditions" target="_blank" rel="noopener noreferrer">Conditions</a><a href="/confidentialite" target="_blank" rel="noopener noreferrer">Confidentialité</a><a href="/assistance" target="_blank" rel="noopener noreferrer">Assistance et demandes sur mes données</a></div>}
       <section className="account-box"><h2>{profile.email}</h2><p>{roleName[profile.role]}{profile.projectId?' · Un seul site':''}</p>
         <form onSubmit={e=>void submit('profile',fieldData(e))}><label>Nom complet<input name="name" required defaultValue={profile.name} maxLength={70}/></label><button className="button secondary" disabled={busy}>Enregistrer le profil</button></form>
       </section>

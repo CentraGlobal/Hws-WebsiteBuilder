@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/workers-types" />
 import {stepResponse} from '../chat-transport.ts';
 import {captureSchema} from '../visual-context.ts';
-import {inventory,gateway,type CatalogEnv} from './catalog.ts';
+import {inventory,gatewayFor,type CatalogEnv} from './catalog.ts';
 import {gatewayInput,gatewayOutput,type Step} from './gateway-adapters.ts';
 
 export type NativeEnv=CatalogEnv;
@@ -9,6 +9,7 @@ export const nativeCatalog=inventory;
 const reject=(reason:string,status:number)=>Response.json({reason},{status});
 
 export async function nativeStep(env:NativeEnv,input:Step,signal:AbortSignal){
+  const gateway=gatewayFor(env);
   // An alarm may outlive an approval or a configuration change. Never trust the UI or a queued model.
   if(env.AI_MODE!=='workers-ai'||!env.AI||env.AI_GATEWAY_ID!==gateway)return reject('access_denied',403);
   const ai=env.AI;

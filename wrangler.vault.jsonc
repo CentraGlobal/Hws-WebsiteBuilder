@@ -1,0 +1,10 @@
+{
+  "name":"hws-site-builder-vault-staging",
+  "account_id":"0cc2146a799721aa121edfcc4aa6cd1e",
+  "main":"runner/cloudflare/vault.mjs",
+  "compatibility_date":"2026-12-01",
+  "compatibility_flags":["nodejs_compat"],
+  "workers_dev":false,"preview_urls":false,
+  "observability":{"enabled":false},
+  "r2_buckets":[{"binding":"ARCHIVES","bucket_name":"hws-site-builder-archives-staging"}]
+}

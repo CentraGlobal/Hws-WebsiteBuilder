@@ -12,7 +12,9 @@ export function conversations(db,replicate) {
   const last=db.prepare('SELECT MAX(seq) AS seq FROM conversation_messages WHERE scope=? AND project=?');
   const page=db.prepare(`SELECT seq,id,speaker,text,at FROM conversation_messages
     WHERE scope=? AND project=? AND seq<? ORDER BY seq DESC LIMIT 9`);
-  const pending=db.prepare(`SELECT scope,project,seq,id,speaker,text,at FROM conversation_messages WHERE delivered=0 AND retry_at<=? ORDER BY retry_at,rowid LIMIT 8`);
+  const pending=db.prepare(`SELECT scope,project,seq,id,speaker,text,at FROM conversation_messages
+    WHERE delivered=0 AND retry_at<=? AND (scope,project)=(SELECT scope,project FROM conversation_messages
+      WHERE delivered=0 AND retry_at<=? ORDER BY retry_at,rowid LIMIT 1) ORDER BY seq LIMIT 8`);
   const retry=db.prepare('UPDATE conversation_messages SET retry_at=? WHERE scope=? AND project=? AND seq=? AND delivered=0');
   const waiting=db.prepare('SELECT MIN(retry_at) AS due FROM conversation_messages WHERE delivered=0');
   const ack=db.prepare('UPDATE conversation_messages SET delivered=1 WHERE scope=? AND project=? AND seq=? AND id=?');
@@ -26,7 +28,7 @@ export function conversations(db,replicate) {
     if(!replicate||closed||busy)return;
     busy=true;let rows=[];
     try {
-      rows=pending.all(Date.now());
+      const now=Date.now();rows=pending.all(now,now);
       if(!rows.length)return;
       await replicate(rows);
       if(closed)return;

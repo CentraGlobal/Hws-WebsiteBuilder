@@ -1,12 +1,15 @@
 // Local-only entrypoint. Never imported by an application Worker.
 import render,{CloudProject,StudioAgent} from './agent.mjs';
+export {GenerationQueue} from './agent.mjs';
 import {BuildContainer,isolatedTask} from './kit.ts';
 import {storeMessages} from '../../src/edge/conversations.ts';
 import {Buffer} from 'node:buffer';
 import {resourceReader} from './reference.mjs';
 import {samplePage} from './consent-fixture.mjs';
+import {BackupWriter} from './vault.mjs';
 const reference='https://hotel.example.org/';
 const model='fixture/cloudflare';
+const localCatalog={runtime:'Local workerd',version:'1',agents:['build','plan'],canCreate:true,canStart:true,generationMode:'provider',tools:[],models:[{id:model,label:'Modèle de test',provider:'Test',vision:false,localTest:true}]};
 const call=(name,args)=>({type:'function',id:crypto.randomUUID(),function:{name,arguments:JSON.stringify(args)}});
 const write=(path,content)=>call('write_file',{path,content:path==='index.html'?samplePage(content):content});
 
@@ -38,6 +41,25 @@ function testNamespace(env,mode='docker'){
   return {getByName,events};
 }
 export class TestProject extends CloudProject {
+  constructor(ctx,env){
+    super(ctx,env);
+    if(env.HWS_VAULT_KEY)this.env.BACKUP_WRITER=new BackupWriter(ctx,env);
+  }
+  async protect(){
+    if(this.env.HWS_VAULT_KEY){
+      const record=this.store.get('backup');
+      if(record?.due)this.store.atomic(()=>this.store.put('backup',{...record,due:Date.now()-1}));
+    }
+    return super.protect();
+  }
+  coordinator(){
+    const state=this.store.get('state');
+    if(state?.messages?.at(-1)?.content==='File indisponible'&&state.turn===1&&state.calls===1)return {
+      claim:async()=>{throw Error('Service inaccessible');},cancel:async()=>false,
+      release:grant=>super.coordinator().release(grant),
+    };
+    return super.coordinator();
+  }
   reader(signal){
     return resourceReader(signal,{resolve:async()=>['93.184.216.34'],request:async url=>{
       if([reference,'https://riad.example.net/fr/','https://villa.example.com/'].includes(url))return new Response('<html><head><title>Rivage</title></head><body>Jardin fictif<script>secretNonVisible()</script></body></html>',{headers:{'content-type':'text/html'}});
@@ -52,29 +74,48 @@ export class TestProject extends CloudProject {
     const response=await fetch(this.env.TEST_KIT,{method:'POST',headers:{authorization:`Bearer ${this.env.TEST_KEY}`},body:JSON.stringify({task:'reference',args}),signal});
     return response.json();
   }
-  async catalog(){return {models:[{id:model,vision:false},{id:'fixture/routing',provider:'openai',transport:'chat',vision:true}],agents:['plan','build']};}
+  async catalog(){return this.env.TEST_MVP==='1'?localCatalog:{models:[{id:model,vision:false},{id:'fixture/routing',provider:'openai',transport:'chat',vision:true}],agents:['plan','build']};}
   async search(){return [{src:reference+'paysage.svg',license:'cc0',author:'Fixture',source:reference+'source'}];}
-  async allowed(s){return s.scope!=='c'.repeat(64)&&!(s.scope==='d'.repeat(64)&&s.state==='running');}
+  async allowed(s){
+    if(s.messages?.at(-1)?.content==='Droits retirés en cours de lot'&&s.version>0)return false;
+    return s.scope!=='c'.repeat(64)&&!(s.scope==='d'.repeat(64)&&s.state==='running');
+  }
   async infer({model:selected,messages,tools,captures},signal){
     const currentPrompt=messages.findLast(m=>m.role==='user')?.content;
-    if(currentPrompt==='Site bilingue avec menu'){
+    if(currentPrompt==='File indisponible'){
+      if(messages.at(-1).role==='user')return {tool_calls:[call('list_files',{})]};
+      return {content:'Lecture conservée.'};
+    }
+    if(currentPrompt==='File bloquée'){
+      await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));
+      return {content:'Résultat annulé'};
+    }
+    if(currentPrompt==='File courte')return {content:'Étape unique'};
+    if(currentPrompt?.startsWith('Incident : '))return {content:'Analyse terminée.'};
+    if(currentPrompt==='Site bilingue avec menu'||this.env.TEST_MVP==='1'&&currentPrompt.includes('Atelier Sillage')){
+      const pilot=this.env.TEST_MVP==='1';
+      const updated=pilot&&currentPrompt.includes('17 h');
       const requirements=['Menu','Langues'];
       if(tools[0]?.function.name==='prepare_work')return {tool_calls:[call('prepare_work',{intent:'change',requirements,routes:['/','/en/'],languages:['fr','en'],compareReference:false})]};
       const results=messages.filter(m=>m.role==='tool').map(m=>JSON.parse(m.content));
       const menu=`<style>a{display:inline-flex;align-items:center;padding:0 12px;min-height:48px}</style><button style="height:48px" id="open" onclick="document.querySelector('nav').hidden=false">Menu</button>`;
+      if(updated&&!results.length)return {tool_calls:[call('apply_changes',{revision:3,changes:[
+        {op:'edit',path:'index.html',find:'16 h',replace:'17 h'},
+        {op:'edit',path:'public/en/index.html',find:'4 pm',replace:'5 pm'}]}),call('build_project',{directory:'dist'})]};
       if(!results.length)return {tool_calls:[
         write('package.json',JSON.stringify({private:true,scripts:{build:'vite build'},dependencies:{vite:this.env.TEST_VITE}})),
-        write('index.html',`<html lang="fr"><title>Maison</title><h1>Maison</h1>${menu}<nav hidden>Visiter</nav><a href="/en/">English</a></html>`),
-        write('public/en/index.html',samplePage(`<html lang="en"><title>House</title><h1>House</h1>${menu}<nav hidden>Visit</nav><a href="/">Français</a></html>`,true)),
+        write('index.html',`<html lang="fr"><title>Maison</title><h1>${pilot?'Atelier Sillage':'Maison'}</h1>${pilot?'<p>Samedi 10 h – 16 h</p>':''}${menu}<nav hidden>Visiter</nav><a href="/en/">English</a></html>`),
+        write('public/en/index.html',samplePage(`<html lang="en"><title>House</title><h1>${pilot?'Atelier Sillage':'House'}</h1>${pilot?'<p>Saturday 10 am – 4 pm</p>':''}${menu}<nav hidden>Visit</nav><a href="/">Français</a></html>`,true)),
         call('build_project',{directory:'dist'})]};
-      const review=()=>call('review_project',{revision:3,checks:requirements.map(requirement=>({requirement,status:'verified',evidence:'Menu disponible dans les deux langues'}))});
-      if(results.length===4)return {tool_calls:[review()]};
-      if(results.length===5){
-        if(!results[4].error?.includes('browser_session'))throw Error('Missing interaction gate');
+      const built=updated?2:4;
+      const review=()=>call('review_project',{revision:results[built-1].revision,checks:requirements.map(requirement=>({requirement,status:'verified',evidence:'Menu disponible dans les deux langues'}))});
+      if(results.length===built)return {tool_calls:[review()]};
+      if(results.length===built+1){
+        if(!results[built].error?.includes('browser_session'))throw Error('Missing interaction gate');
         return {tool_calls:['/','/en/'].flatMap(route=>[390,1440].map(width=>call('browser_session',{route,width,actions:[
           {action:'click',selector:'#open',value:''},{action:'text',selector:'nav',value:route==='/'?'Visiter':'Visit'}]})))};
       }
-      if(results.length===9)return {tool_calls:[review()]};
+      if(results.length===built+5)return {tool_calls:[review()]};
       if(results.at(-1).decision!=='verified')throw Error('Missing successful review');
       return {content:'Menu testé en français et en anglais.'};
     }
@@ -163,13 +204,22 @@ export class TestProject extends CloudProject {
     if(messages.findLast(m=>m.role==='user')?.content==='Recette'&&messages[0].content.includes('Continue the current task')){
       return {tool_calls:[call('review_project',{revision:2,checks:[{requirement:'Titre',status:'verified',evidence:'Test sur les deux largeurs'}]})]};
     }
+    if(currentPrompt==='navigation'){
+      const results=messages.filter(m=>m.role==='tool').map(m=>JSON.parse(m.content));
+      if(tools.some(t=>['write_file','apply_changes','build_project'].includes(t.function.name)))throw Error('Audit must be read-only');
+      if(results.length===2){
+        if(![390,1440].every(width=>results.some(r=>r.width===width&&r.views?.length)))throw Error('Missing automatic audit');
+        return {tool_calls:[call('browser_session',{width:390,route:'/',actions:[{action:'visible',selector:'h1',value:''}]})]};
+      }
+      if(results.length===3)return {tool_calls:[call('review_project',{revision:4,checks:[{requirement:'Titre',status:'verified',evidence:'Titre Initial vérifié sur les deux écrans.'}]})]};
+      if(results.at(-1)?.decision!=='verified')throw Error('Missing review');
+      return {content:'Audit terminé.'};
+    }
     if(messages.at(-1).role==='tool')return {content:'Opérations terminées.'};
     if(messages.at(-1).content==='arrêt'){
       await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));
       return {tool_calls:[write('forbidden.txt','test')]};
     }
-    if(messages.at(-1).content==='navigation'&&tools.some(t=>t.function.name==='browser_session'))return {tool_calls:[
-      call('browser_session',{width:390,route:'/',actions:[{action:'visible',selector:'h1',value:''}]})]};
     if(messages.at(-1).content==='quota')throw Object.assign(Error(),{status:402});
     if(messages.at(-1).content==='plan'){
       const names=tools.map(t=>t.function.name);
@@ -179,16 +229,45 @@ export class TestProject extends CloudProject {
     return {tool_calls:[write('package.json',JSON.stringify({private:true,scripts:{build:'vite build'},dependencies:{vite:this.env.TEST_VITE}})),
       write('index.html','<!doctype html><html lang="fr"><title>Test</title><h1>Initial</h1></html>'),call('build_project',{directory:'dist'})]};
   }
-  task(input){return isolatedTask(testNamespace(this.env),input);}
+  task(input){
+    const job=this.store.get('job');
+    const space=this.store.get('state').scope;
+    if(input.task==='compile'&&!job?.capacityRetries&&((job?.type==='build'&&space==='4'.repeat(64))||space==='5'.repeat(64))){
+      return isolatedTask(testNamespace(this.env,'busy'),input);
+    }
+    return isolatedTask(testNamespace(this.env),input);
+  }
   async alarm(){
     this.env.REFERENCE_BROWSER={};
-    this.env.STUDIO_ACCESS={appendMessages:rows=>storeMessages(this.env.TEST_MESSAGES,rows)};
+    this.env.STUDIO_ACCESS={appendMessages:rows=>storeMessages(this.env.TEST_MESSAGES,rows,async(scope,project)=>
+      this.env.SITES.idFromName(`${scope}:${project}`).toString()===this.address)};
+    // Model a lost invocation using the local SQLite state, never a production route.
+    const state=this.store.get('state'),incident=state?.messages?.at(-1)?.content;
+    if(state?.waitingSince&&incident==='File indisponible'){
+      state.waitingSince=Date.now()-16*60000;this.store.atomic(()=>this.save(state));
+    }
+    if(state?.state==='queued'&&incident?.startsWith('Incident : ')){
+      const job=this.store.get('job');
+      if(incident==='Incident : révision')job.binding.revision++;
+      else if(incident==='Incident : mission')job.binding.runId=crypto.randomUUID();
+      else if(incident==='Incident : espace')job.binding.scope='0'.repeat(64);
+      else {
+        state.state='running';state.preparing=incident!=='Incident : envoi';
+        if(incident==='Incident : répétition')job.preparationRetried=true;
+      }
+      this.store.atomic(()=>{this.store.put('job',job);this.save(state);});
+    }
     await super.alarm();
   }
 }
 export default {async fetch(req,env,ctx){
   const url=new URL(req.url);
   if(!env.TEST_KEY||url.hostname!=='127.0.0.1'||req.headers.get('Authorization')!==`Bearer ${env.TEST_KEY}`)return new Response(null,{status:403});
+  if(env.TEST_MVP==='1'&&url.pathname==='/v1/capabilities')return Response.json(localCatalog);
+  if(url.pathname==='/test-archive'&&env.HWS_VAULT_KEY){
+    const {objects}=await env.ARCHIVES.list({limit:10});
+    return Response.json(await Promise.all(objects.map(async item=>[item.key,Buffer.from(await (await env.ARCHIVES.get(item.key)).arrayBuffer()).toString('base64')])));
+  }
   if(url.pathname==='/contract'){
     const results={};
     for(const mode of ['busy','second','lost','failed']){
@@ -199,6 +278,12 @@ export default {async fetch(req,env,ctx){
     return Response.json(results);
   }
   if(url.pathname==='/replica')return Response.json(await env.TEST_MESSAGES.prepare('SELECT COUNT(*) n FROM site_messages').first());
+  if(url.pathname==='/replica-contract'&&req.method==='POST'){
+    try{
+      return Response.json(await storeMessages(env.TEST_MESSAGES,await req.json(),async(scope,project)=>
+        scope==='a'.repeat(64)&&project==='05a420c9-4dc7-4240-bc2d-90c9bff1ffbd'));
+    }catch{return new Response(null,{status:403});}
+  }
   if(url.pathname.startsWith('/__hws_preview/'))return render.fetch(new Request(env.PREVIEW_ORIGIN+url.pathname),env);
   return new StudioAgent(ctx,env).fetch(new Request('https://hws-agent.internal'+url.pathname+url.search,req));
 }};

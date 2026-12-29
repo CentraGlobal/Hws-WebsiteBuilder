@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/workers-types" />
-import { offers, topup, trial, type CommerceSummary, type CreditSource, type Offer, type UsageItem } from '../site/commerce';
-import { HttpError } from './http';
+import { offers, topup, trial, type CommerceSummary, type CreditSource, type Offer, type UsageItem } from '../site/commerce.ts';
+import { HttpError } from './http.ts';
 
 const day = 86_400_000;
 export const developmentProjectLimit = 24;
@@ -39,6 +39,7 @@ export function status(store: KV, enforce: boolean, now: number, startTrial = tr
 
 export function updateSubscription(store: KV, next: SubscriptionState, now: number) {
   const previous = getSubscription(store);
+  if(previous&&previous.customer!==next.customer)return false;
   if (previous && (next.version < previous.version || (previous.id !== next.id && previous.status !== 'ended' && previous.until > now))) return false;
   if (previous?.status === 'ended' && previous.id === next.id && next.status !== 'ended') return false;
   store.put(subscriptionKey, next);
@@ -89,26 +90,30 @@ export function debit(store: KV, id: string, units: number, model: string, now: 
   store.put('commerce:recent-usage', [id, ...recent].slice(0, 20));
 }
 
-export function settle(store: KV, id: string, ok: boolean, now: number) {
+export function settle(store: KV, id: string, ok: boolean, now: number, actual?:number) {
   const key = `commerce:usage:${id}`;
   const row = store.get<Usage>(key);
   if (!row || row.state !== 'pending') return;
-  if (!ok) {
+  const charged=ok?actual??row.units:0;
+  if(!Number.isSafeInteger(charged)||charged<0||charged>row.units)throw new HttpError(409,'Montant incohérent.');
+  if (charged<row.units) {
     const packs = store.get<Pack[]>(walletKey) ?? [];
-    for (const allocation of row.allocations) {
+    let refund=row.units-charged;
+    for (const allocation of [...row.allocations].reverse()) {
+      const amount=Math.min(allocation.amount,refund);refund-=amount;
       const pack = packs.find(item => item.id === allocation.id && inDate(item, now));
-      if (pack) pack.balance += allocation.amount;
+      if (pack) pack.balance += amount;
     }
     store.put(walletKey, packs);
   }
-  store.put(key, { ...row, state: ok ? 'spent' : 'returned' });
+  store.put(key, { ...row, units:ok?charged:row.units, state: ok ? 'spent' : 'returned' });
 }
 
 export function wallet(store: KV, now: number) {
   const packs = (store.get<Pack[]>(walletKey) ?? []).filter(pack => inDate(pack, now)).map(({ kind, balance, expiresAt }) => ({ kind, balance, expiresAt }));
   const usage = (store.get<string[]>('commerce:recent-usage') ?? []).flatMap(id => {
     const item = store.get<Usage>(`commerce:usage:${id}`);
-    return item ? [{ id, at: item.at, units: item.units, model: item.model, state: item.state }] : [];
+    return item ? [{ id, at: item.at, units: item.units, model: item.model, state: item.state,project:item.project,input:item.input,output:item.output }] : [];
   });
   return { packs, usage, credits: packs.reduce((sum, pack) => sum + pack.balance, 0) };
 }

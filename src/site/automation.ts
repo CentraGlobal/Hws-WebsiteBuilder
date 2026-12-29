@@ -20,6 +20,7 @@ export const runtimeCapabilities = z.object({
     task:text(80).optional(),unavailableReason:text(200).optional(),contextTokens:z.int().positive().optional(),outputTokens:z.int().positive().optional(),
     toolSupport:z.enum(['declared','unverified']).optional(),
   })).max(2100),
+  metered:z.boolean().optional(),
   tools: z.array(z.object({ id: text(130), state: z.enum(['declared', 'connected', 'unavailable']) })).max(100),
 });
 export type RuntimeCapabilities = z.infer<typeof runtimeCapabilities>;
@@ -65,9 +66,9 @@ export type ArtifactVersion=z.infer<typeof artifactVersion>;
 export const publicationDecision=z.strictObject({action:z.enum(['publish','rollback','offline']),rid:z.uuid(),generation:z.number().int().nonnegative()});
 export type PublicationDecision=z.infer<typeof publicationDecision>;
 export type DeploymentPhase='checking'|'saving'|'deploying'|'verifying'|'online'|'failed';
-export type DeploymentStatus={id:string;rid:string;phase:DeploymentPhase};
+export type DeploymentStatus={id:string;rid:string;phase:DeploymentPhase;incident?:'checking'|'saving'|'deploying'|'verifying'|'restoration';retryAt?:number};
 export const deploying=(job?:DeploymentStatus)=>!!job&&job.phase!=='online'&&job.phase!=='failed';
-export type HostingStatus={canPublish:boolean;generation:number;url?:string;current?:string;history:ArtifactVersion[];deployment?:DeploymentStatus;blockedReason?:string};
+export type HostingStatus={canPublish:boolean;generation:number;url?:string;current?:string;history:ArtifactVersion[];deployment?:DeploymentStatus;blockedReason?:string;domains?:boolean};
 export const automationSnapshot = z.object({
   turn:z.int().nonnegative().optional(),runId:z.uuid().optional(),conversationSize:z.int().nonnegative().optional(),
   review:z.object({revision:z.int().nonnegative(),decision:z.enum(['verified','missing_input','fix','incomplete']),checks:z.int().nonnegative()}).optional(),
@@ -77,11 +78,13 @@ export const automationSnapshot = z.object({
   verifiedRelease:z.uuid().optional(),
   progress:z.object({total:z.int().min(1).max(40),verified:z.int().min(0).max(40)}).optional(),
   retryAt:z.int().positive().optional(),
+  waitingSince:z.int().positive().optional(),
+  backup:z.object({status:z.enum(['stored','pending','delayed']),at:z.int().positive().optional(),revision:z.int().nonnegative().optional()}).optional(),
   repository:z.enum(['blocked','synced','pending','retrying']).optional(),
   calls:z.number().int().nonnegative().optional(),
   inference:z.object({seconds:z.int().nonnegative(),receiving:z.boolean()}).optional(),
   // Older drafts can carry a retired provider's reason. Keep their paused state readable.
-  pauseReason:z.enum(['access','stalled','quota','provider','capacity','review','missing_input','timeout','first_response_timeout','stream_idle','upstream_timeout','runner_timeout','stream_interrupted','runner_interrupted','catalog_timeout']).optional().catch(undefined),
+  pauseReason:z.enum(['credits','limit','billing','reconcile','access','stalled','quota','provider','capacity','review','missing_input','timeout','first_response_timeout','stream_idle','upstream_timeout','runner_timeout','stream_interrupted','runner_interrupted','catalog_timeout']).optional().catch(undefined),
   agent:z.enum(agentIds).optional(),
   revision:z.number().int().nonnegative().optional(), selected:z.uuid().optional(),versions:z.array(artifactVersion).max(6).optional(),
   build:z.object({phase:z.enum(['building','checking','ready','failed']),detail:text(240),revision:z.number()}).optional(),
@@ -104,6 +107,7 @@ export function publicationIssue(s:AutomationSnapshot,rid:string,requireReview:b
     ? 'La dernière demande IA a atteint sa limite. Une validation complète de cette version est nécessaire.'
     : 'Le travail sur ce brouillon n’est pas terminé.';
   if(s.build?.phase!=='ready'||s.build.revision!==version.revision)return 'La compilation de cette version doit être terminée.';
+  if(requireReview&&s.verifiedRelease!==rid)return 'Une revue complète de cet export est nécessaire avant publication.';
   if((requireReview||quota)&&(s.review?.decision!=='verified'||s.review.revision!==version.revision||!s.review.checks||
     (s.progress&&s.progress.verified!==s.progress.total)))return 'La revue de cette version est incomplète.';
   if(![390,1440].every(width=>version.checks?.some(v=>v.width===width&&!v.overflow&&v.h1===1&&v.title.trim()&&v.lang.trim())))return 'La version doit réussir les contrôles sur téléphone et ordinateur.';

@@ -1,8 +1,74 @@
 # Activation Cloudflare HWS
 
+## MVP commercial — ordre de configuration après validation locale
+
+Ce chapitre prévaut sur les anciens exemples de génération sans portefeuille. Travailler uniquement dans le compte Cloudflare Centra Global prévu pour HWS. Ne pas déployer `wrangler.jsonc`, les fixtures, ni une configuration `.wrangler` de test. Les commandes de vérification ne provisionnent aucune ressource.
+
+### 1. Contrôles avant raccordement
+
+Node 24, Chromium et WebKit Playwright, Docker opérationnel, dépendances installées par `npm ci`. `npm run check:production` compile sept configurations factices sans route, via `--dry-run`. `npm run test:commercial` traverse les Workers locaux avec des réponses externes simulées. `npm run test:mvp` exerce l’interface avec une IA déterministe. Le scénario indépendant `npm run check:mvp-live` reste réservé au contrôle ultérieur d’un projet pilote réel (voir `QA.md`).
+
+### 2. Paramètres de construction (non secrets)
+
+Renseigner les valeurs suivantes dans les projets Workers Builds du SaaS. `npm run build:cloudflare` génère les configurations dans `.cloudflare/` à partir de `scripts/hosted-config.mjs`. Ne pas versionner les fichiers générés. Une valeur manquante ou incohérente doit interrompre le build.
+
+| Paramètre | Rôle |
+| --- | --- |
+| `HWS_CF_ACCOUNT` | Compte HWS autorisé par le générateur |
+| `HWS_ACCOUNTS`, `HWS_REPO_SYNC` | Tous deux à `1` pour le MVP |
+| `HWS_AUTH_SERVICE`, `HWS_AGENT_SERVICE` | `hws-site-builder-auth`, `hws-site-builder-agent` |
+| `HWS_ACCOUNT_DB_ID`, `HWS_CONVERSATIONS_DB_ID` | Deux UUID D1 de production distincts. Créer `hws-site-builder-accounts` et `hws-site-builder-conversations`. Appliquer `runner/cloudflare/accounts.sql` à la base comptes uniquement. |
+| `HWS_STUDIO_HOST`, `HWS_PUBLIC_HOST`, `HWS_PREVIEW_HOST`, `HWS_OPS_HOST` | Quatre hôtes HTTPS distincts, sans schéma. Isoler le contenu non fiable des cookies du Studio. |
+| `HWS_AGENT_DELIVERY_ZONE` | Zone dédiée aux sites clients, DNS et certificat générique pour les sous-domaines UUID. Ne pas réutiliser une zone partagée avec d’autres applications. |
+| `HWS_DRAFT_BUCKET`, `HWS_RELEASE_BUCKET` | Deux buckets R2 privés distincts préfixés `hws-site-builder-`. Créer séparément `hws-site-builder-private` et `hws-site-builder-archives`. |
+| `HWS_QUEUE`, `HWS_DLQ` | Files de publication historique distinctes, préfixées `hws-site-builder-`. La file du moteur est un Durable Object. |
+| `HWS_OPS_AUD`, `HWS_OPERATORS` | Audience Access dédiée à l’administration et liste de courriels autorisés séparés par des virgules. Imposer MFA chez le fournisseur d’identité. |
+| `HWS_MAIL_FROM`, `HWS_ALERT_EMAIL`, `HWS_SUPPORT_EMAIL` | Adresse d’envoi autorisée, destinataire des alertes internes, adresse publique de support. Valider le droit d’envoyer des messages transactionnels aux destinataires clients. |
+| `HWS_TERMS_VERSION`, `HWS_TERMS_URL`, `HWS_PRIVACY_URL` | Identifiant de version et deux adresses HTTPS de documents publiés et validés par HWS. L'inscription enregistre la version acceptée. |
+| `STRIPE_PRICES` | JSON de quatre identifiants de prix distincts : `essential`, `studio`, `agency`, `credits`. |
+| `HWS_METER_POLICY` | JSON décrit ci-dessous. Vérifier la grille et l’accord commercial avant toute utilisation facturée. |
+| `HWS_PROFILE_VERSION` | Facultatif : identifiant du profil privé déposé séparément sur le bucket moteur de production. |
+| `HWS_CUSTOM_ZONE` | Facultatif : ID de la zone dédiée Cloudflare for SaaS. Active la route `*/*` sur cette seule zone et le raccordement d’un sous-domaine par site. Ne l’activer qu’après vérification du périmètre de la zone, de l’offre et de l’origine de secours. |
+
+`HWS_METER_POLICY` utilise des entiers : `daily` et `mission` en crédits, `microUSDPerCredit` en millionièmes de dollar, `rates` indexé par identifiant de modèle. Chaque entrée fournit `input` et `output` en millionièmes de dollar par 1 000 jetons, `maxInput` au moins égal à la fenêtre déclarée du modèle, `maxOutput` de 1 à 8 192. Les tarifs doivent couvrir les modalités activées. L’estimation ne remplace pas la facture du fournisseur (cache, images, paliers, infrastructure). Configurer aussi le plafond financier côté fournisseur, vérifier les compteurs réels, l’arrondi par appel et le coût d’un prompt complet. Les modèles non tarifés ou sans fenêtre connue restent indisponibles. Le moteur utilise la passerelle `hws-site-builder-production`, sans cache ni collecte des requêtes.
+
+### 3. Ordre des Workers et secrets d’exécution
+
+Configurer chaque déploiement Git sur le dépôt du SaaS avec `npx wrangler deploy --config .cloudflare/<fichier>.json` et une révision approuvée. Conserver les configurations réelles et d’essai séparées. Aucune clé privée dans les variables de construction.
+
+1. `auth` : base D1 initialisée, service d’envoi `MAIL`, secret `HWS_AUTH_SECRET` aléatoire d’au moins 40 caractères. `vault` : bucket privé verrouillé et secret indépendant `HWS_VAULT_KEY` selon la procédure ci-dessous.
+2. Première installation uniquement : `initial` sur `hws-site-builder` avant la création du moteur. Cette configuration sans route installe les points d’entrée privés. Ne jamais la réappliquer sur une installation ouverte.
+3. `agent` : conteneurs et Browser Run, R2, IA, liaisons au Studio et au coffre. Déposer `HWS_GITHUB_APP_KEY` sur ce seul service. Confirmer l’accès de l’application à un nouveau dépôt privé avant d’autoriser le pilote.
+4. `preview` : rendu privé par URL temporaire, isolé du Studio. `operations` : hôte HWS déjà protégé par Access et audience distincte. Les actions de supervision passent par le service privé `Operations` ; aucun accès administratif par le compte d’un client.
+5. `worker` remplace `initial`. Configurer `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` sur le Studio et le portail Stripe. Abonner `/api/commerce/webhook` aux événements d’abonnements, factures, Checkout, remboursements et litiges gérés par `stripeAction`. Vérifier en mode test dans un environnement séparé avant toute vente. En option, déposer `HWS_CUSTOM_TOKEN` limité aux noms d’hôte personnalisés de la zone HWS. Préparer `connect.<zone>` et la configuration Cloudflare for SaaS. La vérification exige un TXT `_hws.<nom>`, un CNAME direct et un certificat actif. En cas de réponse de création perdue, contrôler l’objet chez Cloudflare avant toute intervention ; aucun rattachement arbitraire par nom.
+6. Tester le pilote réel, les refus d’accès, les emails, la restauration et l’impayé. Le site `site1` existant est en préproduction : ce processus n’importe pas ses données. L’activation du MVP ne valide pas à elle seule les contenus, les tarifs, les documents légaux ou le plan de reprise après perte du compte.
+
 **Dépôt du logiciel SaaS : `CentraGlobal/Hws-WebsiteBuilder`, branche `main`.** Les mentions d’absence de dépôt plus bas sont historiques. Le guide actuel de préparation Workers Builds est [CLOUDFLARE.md](CLOUDFLARE.md).
 
 **Nouveaux sites clients : `HWS-Development` (ID GitHub `225894232`).** Utiliser l’installation de l’application GitHub dédiée dans cette organisation. Le connecteur vérifie le propriétaire de l’installation et du dépôt privé. Une ancienne association n’est jamais transférée automatiquement.
+
+## Sauvegardes des projets du moteur Cloudflare
+
+Activation facultative de préproduction, inactive par défaut. Le coffre et le compartiment R2 sont **à provisionner** après vérification des droits, du coût et de la conservation. Un second compartiment du même compte ne protège pas contre la perte du compte entier.
+
+1. Créer `hws-site-builder-archives-staging` privé, sans URL publique. Appliquer une règle de verrouillage adaptée et vérifier l’impossibilité de supprimer un objet verrouillé. Réserver l’administration du coffre aux opérateurs de sauvegarde. Ne jamais lier ce compartiment à l’agent, au Studio ou à l’aperçu.
+2. Déployer `hws-site-builder-vault-staging` via Workers Builds, configuration `wrangler.vault.jsonc`. Seule l’entrée privée `BackupWriter.append` est nécessaire. Déposer `HWS_VAULT_KEY` comme secret d’exécution de ce seul Worker : 32 octets aléatoires encodés en 64 chiffres hexadécimaux minuscules, générés et conservés dans un gestionnaire de secrets avec une copie de récupération séparée. Jamais dans le dépôt, un argument de commande, le chat ou le build. Une clé distincte par environnement. Conserver les anciennes clés et leurs périodes ; suspendre et terminer les copies avant rotation pour éviter de mélanger des clés dans un même point.
+3. Activer `HWS_STAGING_BACKUPS=1` dans la configuration de construction du moteur, puis redéployer celui-ci. Vérifier la liaison `BACKUP_WRITER` et tester un projet fictif. L’ouverture d’un projet existant sans point programme une première copie. Organiser le passage sur les projets existants autorisés ; un projet dormant et jamais rouvert n’est pas automatiquement découvert. Vérifier le statut dans Versions, puis la restauration effective hors ligne.
+4. Avec une identité de lecture séparée, exporter les objets chiffrés sous une racine privée en préservant `v1/<scope>/<id>/<snapshot>/`. Les identifiants techniques et tailles restent visibles dans le stockage. Préparer un volume indépendant chiffré, avec accès et politique de suppression distincts. Planifier le transfert et surveiller l’ancienneté des copies vérifiées hors compte. Le script de copie travaille sur des volumes déjà montés : il ne provisionne ni stockage ni identifiants et ne peut pas vérifier leur indépendance administrative.
+
+### Procédure hors ligne (Node 24, poste de récupération isolé)
+
+Utiliser un disque chiffré, des dossiers privés de confiance et un répertoire de destination neuf hors Git. Transmettre la clé sur l’entrée standard par un gestionnaire de secrets (descripteur 3 fourni au processus appelant dans les exemples), jamais en argument. Vérifier l’association espace/projet via un inventaire indépendant. Les commandes ne contactent pas Cloudflare.
+
+```sh
+npm run --silent backup:inventory -- "$ROOT" "$SCOPE" "$PROJECT" <&3
+npm run --silent backup:mirror -- "$ROOT" "$SCOPE" "$PROJECT" "$SNAPSHOT" "$VOLUME" <&3
+npm run --silent backup:restore -- "$VOLUME/hws-$SNAPSHOT/archive" "$SCOPE" "$PROJECT" "$SNAPSHOT" "$DEST/projet.sqlite" <&3
+```
+
+Réouvrir le descripteur avant chaque commande. L’inventaire vérifie tous les blocs et reconstruit chaque projet en mémoire ; retour non nul si un point est illisible ou si aucun n’est valide. `keep` conserve au moins les deux derniers points vérifiés, tous ceux des dernières 48 h, puis un par jour jusqu’à 30 jours, un par semaine jusqu’à 92 jours et un par mois jusqu’à 366 jours. `review` est une proposition de tri, jamais une suppression. Examiner les archives incomplètes, erreurs de clé et obligations de conservation séparément. N’effacer aucune copie sur le seul résultat de cet inventaire.
+
+Le miroir vérifie la source et relit la destination. La restauration produit un fichier **déchiffré** SQLite en quarantaine (0600) avec `documents`, `messages`, `receipts`, `project_briefs`, `memory_passages`, `recovered_objects`. Ne pas exécuter les sources sur le poste ; vérifier les versions, les messages et les médias, renouveler les droits et refaire la revue dans un environnement isolé avant toute remise en service. Nettoyer les répertoires temporaires privés après interruption brutale. La réinjection dans un tenant actif, le répertoire de comptes, les domaines, la facturation et la bascule publique restent des procédures distinctes.
 
 ## Canal AI Builder : prérequis avant ouverture publique
 

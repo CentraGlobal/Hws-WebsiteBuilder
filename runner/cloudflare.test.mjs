@@ -11,13 +11,42 @@ import preview from './cloudflare/preview.mjs';
 import {chromium} from 'playwright';
 import {authorize,destinations,resourceReader,renderReference} from './cloudflare/reference.mjs';
 import {mediaIssue,searchImages} from './cloudflare/media.mjs';
-import {previewIndex,saveBinary,servePreview} from './cloudflare/versions.mjs';
+import {auditIssues,previewIndex,saveBinary,servePreview} from './cloudflare/versions.mjs';
 import {projectPages} from './cloudflare/reference.mjs';
 import {searchCode,applyChanges} from './cloudflare/edits.mjs';
 import {samplePage} from './cloudflare/consent-fixture.mjs';
 import {retryDelay,parseMission,validateReview,auditChanges} from './cloudflare/mission.mjs';
 import {providerLimit} from './provider-limit.ts';
 import {projectReview} from './project-review.mjs';
+import {DatabaseSync} from 'node:sqlite';
+import {projectStore} from './cloudflare/storage.mjs';
+
+test('Réplication SQLite : accusé perdu, attente persistante et conservation des messages suivants',async t=>{
+  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  const storage={sql:{exec(query,...args){
+    if(!args.length&&!query.startsWith('SELECT'))return db.exec(query);
+    const statement=db.prepare(query);
+    return query.startsWith('SELECT')?{toArray:()=>statement.all(...args)}:statement.run(...args.map(a=>a instanceof ArrayBuffer?new Uint8Array(a):a));
+  }},transactionSync(fn){db.exec('BEGIN');try{fn();db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}}};
+  let store=projectStore(storage);
+  const state={scope:'a'.repeat(64),id:randomUUID(),conversationSize:0,steps:[]};
+  store.put('state',state);
+  for(let n=0;n<9;n++)store.message(state,'user',`Message ${n}`);
+  const batches=[];
+  const service={async appendMessages(rows){
+    batches.push(rows);
+    if(batches.length===1)throw Error('Contenu privé');
+    return {stored:true};
+  }};
+  const due=await store.replicate(service,1000);
+  assert.ok(due>=28000&&due<=31000);assert.deepEqual(store.get('replica-retry'),{at:due,failures:1});
+  store=projectStore(storage);
+  assert.equal(await store.replicate(service,due-1),due);assert.equal(batches.length,1);
+  assert.equal(await store.replicate(service,due),due+1000);
+  assert.deepEqual(batches[1],batches[0]);assert.equal(store.get('replica-retry'),null);
+  await store.replicate(service,due+1000);await store.replicate(service,due+2000);
+  assert.equal(batches.length,3);assert.deepEqual(batches[2].map(row=>row.seq),[9]);
+});
 
 test('Reprise limitée aux refus explicites, jamais sur quota, résultat incertain ou après deux tentatives',()=>{
   const refusal={status:429,...providerLimit(429,{},'75')};
@@ -45,6 +74,20 @@ test('Revue : refus des oublis, mesures manquantes, preuves d’une autre versio
   job.journeys=['/:390'];job.comparisons={390:'new',1440:'old'};
   assert.throws(()=>validateReview(job,state,args),/Compare/);
   job.comparisons[1440]='new';validateReview(job,state,args);
+});
+
+test('Audit : les deux contrôles doivent concerner le même export et couvrir les langues aux bonnes largeurs',()=>{
+  const s={version:4,selected:'current',versions:[{rid:'current',revision:4}],build:{phase:'ready',revision:4}};
+  const mission={intent:'audit',requirements:['Accueil'],languages:['fr','en']};
+  const job={mission,audited:{390:'current',1440:'old'}};
+  const args={checks:[{requirement:'Accueil',status:'verified'}]};
+  assert.throws(()=>validateReview(job,s,args),/browser_session/);
+  job.audited[1440]='current';validateReview(job,s,args);
+  const report={path:'/',width:390,text:'Accueil',errors:[],views:[320,375,390,430,768].map(width=>({width,path:'/',lang:'fr',issues:[]}))};
+  report.views.push({width:320,path:'/en/',lang:'en',issues:[]});
+  assert.match(auditIssues(report,mission).join(' '),/No rendered en/);
+  report.views.at(-1).width=390;assert.deepEqual(auditIssues(report,mission),[]);
+  report.views[0].path='/en/';assert.match(auditIssues(report,mission).join(' '),/Missing viewport/);
 });
 
 test('Livraison : une liste raccourcie ne peut effacer une exigence de la mission',()=>{
@@ -240,7 +283,70 @@ test('Cloudflare : aucune commande du moteur ni cookie via le Worker des aperçu
   assert.equal((await preview.fetch(new Request(PREVIEW_ORIGIN+route,{headers:{cookie:'omit'}}),env)).status,200);
 });
 
-test('Cloudflare local : Durable Object, alarme, D1, R2, compilation, restauration, isolation et redémarrage',{timeout:220000},async t=>{
+test('File partagée : deux espaces simultanés, attente par espace, annulation et reprise sans doublon',{timeout:45000},async t=>{
+  const key=randomUUID();
+  await mkdir('.wrangler',{recursive:true});
+  const path=await mkdtemp('.wrangler/queue-check-');
+  let worker;
+  t.after(async()=>{await worker?.stop();await rm(path,{recursive:true,force:true});});
+  const start=()=>unstable_dev('runner/cloudflare/fixture.mjs',{config:'runner/cloudflare/fixture.jsonc',local:true,ip:'127.0.0.1',port:0,inspectorPort:0,logLevel:'none',envFiles:['/dev/null'],persist:true,persistTo:path,
+    vars:{TEST_KEY:key,PREVIEW_ORIGIN:'https://preview.example.test'},
+    experimental:{disableExperimentalWarning:true,disableDevRegistry:true,watch:false,showInteractiveDevSession:false}});
+  worker=await start();
+  function project(letter,prompt){
+    const url=`/v1/workspaces/${randomUUID()}`;
+    const input={name:'Essai',agent:'plan',model:'fixture/cloudflare',requestId:randomUUID(),prompt};
+    const send=(method,path='',data)=>fetch(`http://127.0.0.1:${worker.port}`+url+path,{method,headers:{Authorization:`Bearer ${key}`,'X-HWS-Agent-Scope':letter.repeat(64),'content-type':'application/json'},body:JSON.stringify(data)});
+    const start=async()=>assert.equal((await send('PUT','',input)).status,202);
+    const stop=async runId=>assert.equal((await send('POST','/abort',{runId})).status,202);
+    const until=async check=>{
+      let s;
+      for(let i=0;i<150;i++){
+        s=await (await send('GET')).json();
+        assert.equal(s.queueStep,undefined);assert.equal(s.token,undefined);
+        if(check(s))return s;
+        await wait(100);
+      }
+      assert.fail(`État inattendu : ${s.state}, ${s.pauseReason}`);
+    };
+    const retry=data=>send('POST','/retry',data);
+    return {start,stop,until,retry};
+  }
+  const offline=project('7','File indisponible');
+  const a=project('a','File bloquée'),b=project('b','File bloquée');
+  const next=project('a','File courte'),other=project('e','File courte');
+  const running=s=>s.state==='running',queued=s=>s.state==='queued'&&s.waitingSince;
+  await offline.start();
+  const unavailable=await offline.until(queued);assert.equal(unavailable.calls,1);
+  await Promise.all([a.start(),b.start()]);
+  const [one,two]=await Promise.all([a.until(running),b.until(running)]);
+  await Promise.all([next.start(),other.start()]);
+  const [pending,third]=await Promise.all([next.until(queued),other.until(queued)]);
+  assert.equal(pending.calls,0);assert.equal(third.calls,0);
+  await next.start();await next.stop(pending.runId);
+  await b.stop(two.runId);
+  const done=await other.until(s=>s.state==='idle');
+  assert.equal(done.calls,1);assert.equal(done.waitingSince,undefined);assert.equal(done.conversationSize,2);
+  const cancelled=await next.until(s=>s.state==='failed');
+  assert.equal(cancelled.calls,0);assert.equal(cancelled.conversationSize,1);assert.equal(cancelled.retryAt,undefined);
+  await a.stop(one.runId);
+  const paused=await offline.until(s=>s.state==='paused');
+  assert.equal(paused.pauseReason,'capacity');assert.equal(paused.calls,1);
+  assert.equal(paused.canRetry,true);assert.equal(paused.waitingSince,undefined);
+  assert.equal(paused.parkedRun,undefined);
+  await worker.stop();worker=await start();
+  assert.equal((await offline.until(s=>s.state==='paused')).calls,1);
+  const retry={expectedTurn:paused.turn,revision:paused.revision,requestId:randomUUID()};
+  assert.equal((await offline.retry({...retry,revision:paused.revision+1})).status,409);
+  assert.equal((await offline.retry(retry)).status,202);
+  assert.equal((await offline.retry(retry)).status,202);
+  const resumed=await offline.until(s=>s.state==='idle');
+  assert.equal(resumed.calls,2);assert.equal(resumed.turn,2);assert.equal(resumed.conversationSize,2);
+  assert.equal(resumed.steps.filter(s=>s.tool==='list_files').length,1);
+  assert.equal(resumed.steps.at(-1).text,'Lecture conservée.');
+});
+
+test('Cloudflare local : Durable Object, alarme, D1, R2, compilation, restauration, isolation et redémarrage',{timeout:240000},async t=>{
   const kit=await isolatedKit(),key=randomUUID(),scope='a'.repeat(64);
   const server=createServer(async(req,res)=>{
     if(req.headers.authorization!==`Bearer ${key}`)return res.writeHead(403).end();
@@ -296,10 +402,23 @@ test('Cloudflare local : Durable Object, alarme, D1, R2, compilation, restaurati
   assert.equal((await send(`/artifacts/${first.selected}`)).status,200);
   for(let i=0;i<50&&(await (await send('/replica')).json()).n<2;i++)await wait(100);
   assert.equal((await (await send('/replica')).json()).n,2);
+  await t.test('D1 : refuser les lots mixtes, désordonnés ou non autorisés et annuler toute collision',async()=>{
+    const append=rows=>fetch(`http://127.0.0.1:${worker.port}/replica-contract`,{method:'POST',headers:{Authorization:`Bearer ${key}`},body:JSON.stringify(rows)});
+    const one={scope,project:'05a420c9-4dc7-4240-bc2d-90c9bff1ffbd',id:randomUUID(),speaker:'user',text:'A',seq:1,at:1};
+    const two={...one,id:randomUUID(),seq:2,text:'B'};
+    for(const rows of [[one,{...two,project:randomUUID()}],[one,{...two,scope:'b'.repeat(64)}],[two,one],[{...one,project:randomUUID()}]]){
+      assert.equal((await append(rows)).status,403);
+    }
+    assert.equal((await append([two])).status,200);
+    assert.equal((await append([two])).status,200);
+    assert.equal((await append([one,{...two,text:'modifié'}])).status,403);
+    assert.equal((await (await send('/replica')).json()).n,3);
+  });
   const edit={action:'save',revision:2,path:'index.html',text:samplePage('<html lang="fr"><title>Test</title><h1>Modifié</h1></html>')};
   assert.equal((await send('/sources','POST',edit)).status,202);
   assert.equal((await send('/sources','POST',edit)).status,409);
   const edited=await settle();assert.equal(edited.build.phase,'ready');
+  assert.equal(edited.verifiedRelease,undefined);
   assert.match(await (await send(new URL(edited.preview).pathname)).text(),/Modifié/);
   assert.equal((await send(url.pathname)).status,404);
   await worker.stop();worker=await start();
@@ -326,6 +445,9 @@ test('Cloudflare local : Durable Object, alarme, D1, R2, compilation, restaurati
   assert.equal(retried.conversationSize,paused.conversationSize);
   assert.equal((await turn('navigation',4,'build')).status,202);
   const inspected=await settle();assert.equal(inspected.inspection?.rid,restored.selected);
+  assert.equal(inspected.state,'idle',JSON.stringify(inspected.steps.slice(-6)));
+  assert.equal(inspected.verifiedRelease,restored.selected);assert.equal(inspected.review.decision,'verified');
+  assert.equal(inspected.revision,restored.revision);assert.deepEqual(inspected.versions,restored.versions);
   assert.equal(inspected.inspection.actions,1);assert.equal(inspected.inspection.errors,0);
   assert.equal((await turn('arrêt',5,'build')).status,202);
   let current;
@@ -466,6 +588,57 @@ test('Cloudflare local : Durable Object, alarme, D1, R2, compilation, restaurati
     assert.deepEqual(result.progress,{total:2,verified:2});
     assert.equal(result.conversationSize,2);
     assert.match(await (await send(new URL(result.preview).pathname+'en/')).text(),/House/);
+  });
+  await t.test('Seule la préparation interrompue peut repartir, une fois, sur la même mission',async()=>{
+    for(const [i,incident] of ['préparation','répétition','envoi','révision','mission','espace'].entries()){
+      const space=String(5+i).padStart(64,'0');
+      const request={...input,agent:'plan',prompt:`Incident : ${incident}`};
+      assert.equal((await send('','PUT',request,space)).status,202);
+      const result=await settle(space),safe=i===0;
+      assert.equal(result.state,safe?'idle':'failed',incident);
+      assert.equal(result.calls,safe?1:0,incident);assert.equal(result.runId,undefined);
+      assert.equal(result.conversationSize,safe?2:1);
+      assert.equal((await send('','PUT',request,space)).status,202);
+      assert.equal((await settle(space)).turn,1);
+    }
+  });
+  await t.test('Révocation entre deux écritures : conserver la première, refuser la seconde',async()=>{
+    const space='0'.repeat(64);
+    assert.equal((await send('','PUT',{...input,prompt:'Droits retirés en cours de lot'},space)).status,202);
+    const result=await settle(space);
+    assert.equal(result.pauseReason,'access');assert.equal(result.revision,1);
+    assert.equal((await send('/file?path=index.html','GET',undefined,space)).status,404);
+    assert.equal(result.selected,undefined);
+  });
+  await t.test('Capacité refusée avant compilation : sauvegarde unique et reprise persistante sans IA',async()=>{
+    const space='4'.repeat(64);
+    assert.equal((await send('','PUT',input,space)).status,202);
+    const original=await settle(space);assert.equal(original.state,'idle');
+    assert.equal((await send('/sources','POST',edit,space)).status,202);
+    const snapshot=async()=> (await send('','GET',undefined,space)).json();
+    for(let i=0;i<60&&!(await snapshot()).retryAt;i++)await wait(100);
+    const queued=await snapshot();assert.ok(queued.retryAt>Date.now());assert.equal(queued.revision,3);
+    assert.equal(queued.selected,original.selected);assert.equal(queued.state,'queued');
+    assert.equal((await send('/sources','POST',edit,space)).status,409);
+    await worker.stop();worker=await start();
+    const done=await settle(space);assert.equal(done.state,'idle');assert.equal(done.revision,3);
+    assert.equal(done.calls,original.calls);assert.equal(done.turn,original.turn);assert.equal(done.retryAt,undefined);
+    assert.notEqual(done.selected,original.selected);assert.equal(done.versions.length,2);
+  });
+  await t.test('Compilation IA différée : ni nouvelle rédaction ni répétition des écritures du lot',async()=>{
+    const space='5'.repeat(64);
+    const snapshot=async()=> (await send('','GET',undefined,space)).json();
+    assert.equal((await send('','PUT',input,space)).status,202);
+    for(let i=0;i<60&&!(await snapshot()).retryAt;i++)await wait(100);
+    const pending=await snapshot();assert.ok(pending.retryAt>Date.now());
+    assert.equal(pending.calls,2);assert.equal(pending.revision,2);
+    await worker.stop();worker=await start();
+    const done=await settle(space);
+    assert.equal(done.state,'idle');assert.equal(done.calls,first.calls);
+    assert.equal(done.revision,2);assert.equal(done.review.decision,'verified');
+    assert.equal(done.steps.filter(step=>step.tool==='write_file').length,2);
+    assert.equal(done.steps.filter(step=>step.tool==='build_project').length,1);
+    assert.equal(done.conversationSize,2);
   });
   await t.test('Limitation après lecture : redémarrage, reprise du même tour et arrêt manuel',async()=>{
     const space='2'.repeat(64);

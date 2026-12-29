@@ -26,13 +26,14 @@ export class Deployments {
   status(project:string,head:HostingStatus):HostingStatus {
     const job=this.job(project);
     if(!job||(!deploying(job)&&head.generation>job.generation+(job.phase==='online'?1:2)))return head;
-    const {id,rid,phase}=job;
+    const {id,rid,phase,incident,retryAt}=job;
+    const deployment={id,rid,phase,incident,retryAt};
     // Never show a pointer waiting for its HTTP probe as an approved public version.
     if((phase==='verifying'||phase==='failed')&&job.verification&&head.current===rid&&head.generation===job.generation+1){
       const {current,history}=job.verification.previous;
-      return {...head,current,history,url:current?head.url:undefined,deployment:{id,rid,phase}};
+      return {...head,current,history,url:phase==='verifying'&&current?head.url:undefined,deployment};
     }
-    return {...head,deployment:{id,rid,phase}};
+    return {...head,deployment};
   }
   async start(target:Target,input:PublicationDecision){
     const {channel:c,agent,bucket,authorized}=target;
@@ -69,13 +70,19 @@ export class Deployments {
     const job=this.job(project);
     let delay=1;
     if(job&&deploying(job)){
+      delete job.retryAt;
       try{
         const target=resolve(project);
         if(!target)throw conflict();
         const {channel:c,agent,bucket,authorized}=target;
         const allowed=()=>authorized()&&Date.now()-job.started<900_000;
+        const restoring=()=>{
+          // Persist the failure before compensating. A lost R2 response must
+          // never turn an already rejected release into a successful one.
+          job.incident='restoration';this.storage.kv.put(key(project),job);
+        };
         if(job.phase==='verifying'&&job.verification){
-          await verifyActivation(bucket,c,job.rid,job.verification,allowed);
+          await verifyActivation(bucket,c,job.rid,job.verification,()=>job.incident!=='restoration'&&allowed(),restoring);
           job.phase='online';
         }else{
           if(!allowed())throw conflict();
@@ -92,14 +99,18 @@ export class Deployments {
             await changeHosting(bucket,c,agent,{action:'publish',generation:job.generation,rid:job.rid},allowed,verification=>{
               job.verification=verification;job.phase='verifying';
               this.storage.kv.put(key(project),job);
-            });
+            },restoring);
             job.phase='online';
           }
         }
-        job.retries=0;
+        job.retries=0;delete job.incident;
       }catch(error){
+        if(error instanceof HttpError&&error.status===502&&job.incident==='restoration')job.incident='verifying';
+        else if(job.incident!=='restoration'&&job.phase!=='failed'&&job.phase!=='online')job.incident=job.phase;
         const temporary=!(error instanceof HttpError)||[429,503].includes(error.status);
-        if(temporary&&job.retries<3&&Date.now()-job.started<900_000)delay=[3000,12000,30000][job.retries++];
+        if(temporary&&job.retries<3&&(job.incident==='restoration'||Date.now()-job.started<900_000)){
+          delay=[3000,12000,30000][job.retries++];job.retryAt=Date.now()+delay;
+        }
         else job.phase='failed';
       }
     }

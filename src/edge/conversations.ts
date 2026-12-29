@@ -9,8 +9,12 @@ const schema=`CREATE TABLE IF NOT EXISTS site_messages (
   id TEXT NOT NULL, speaker TEXT NOT NULL CHECK(speaker IN ('user','agent')),
   text TEXT NOT NULL, at INTEGER, PRIMARY KEY(scope,project,seq), UNIQUE(scope,project,id))`;
 
-export async function storeMessages(db:D1Database,value:unknown) {
+type ReplicaAuthorization=(scope:string,project:string)=>Promise<boolean>;
+export async function storeMessages(db:D1Database,value:unknown,allowed:ReplicaAuthorization) {
   const rows=batch.parse(value);
+  const {scope,project}=rows[0];
+  if(rows.some((row,i)=>row.scope!==scope||row.project!==project||(i>0&&row.seq<=rows[i-1].seq))||
+    await allowed(scope,project)!==true)throw new Error('Réplication refusée');
   // Idempotent after lost acknowledgments. A collision with different data
   // must fail the entire transaction instead of replacing a customer's message.
   const insert=db.prepare(`INSERT INTO site_messages(scope,project,seq,id,speaker,text,at) VALUES(?,?,?,?,?,?,?)

@@ -6,6 +6,7 @@ import type { automationApi } from './api';
 import { Dialog } from './components';
 import type {usePublication} from './agent-deploy';
 import './agent-releases.css';
+import {DomainSettings} from './domains';
 
 const date = new Intl.DateTimeFormat('fr-FR',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
 const actions={publish:'Publier cette version',rollback:'Restaurer en ligne',offline:'Mettre hors ligne'};
@@ -67,7 +68,12 @@ export function AgentReleases({api,snapshot,locked,publication}:Props) {
       {hosting?.url&&hosting.canPublish&&<button type="button" className="button secondary" disabled={locked||working} onClick={()=>prepare('offline',hosting.history.find(item=>item.rid===hosting.current)!)}>Mettre hors ligne</button>}
     </div>
     {hosting&&!hosting.canPublish&&<p className="muted small">{hosting.blockedReason??'Aperçu privé uniquement. La diffusion nécessite un propriétaire autorisé, une offre active et un domaine configuré.'}</p>}
+    {hosting?.domains&&<DomainSettings api={api} locked={locked}/>}
     <h3><CloudUpload size={17}/> Votre brouillon</h3>
+    {snapshot?.backup&&<p className="muted small" role="status">
+      {snapshot.backup.status==='delayed'?'Copie de secours retardée. Nouvelle tentative automatique. ':snapshot.backup.status==='pending'?'Copie de secours programmée. ':''}
+      {snapshot.backup.at&&<>Dernière copie chiffrée : révision {snapshot.backup.revision}, le {new Date(snapshot.backup.at).toLocaleString('fr-FR')}.</>}
+    </p>}
     {selected?<><VerifiedVersion version={selected}/>
       <div className="proof-actions">{([390,1440] as const).map(width=><button className="button secondary" type="button" key={width} onClick={()=>{setUnavailable(false);setProof({version:selected,width});}}>{width===390?<><Smartphone size={15}/>Vue téléphone</>:<><Monitor size={15}/>Vue ordinateur</>}</button>)}</div>
       {issue&&<p>{issue}</p>}

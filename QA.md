@@ -4,6 +4,47 @@
 
 Le lanceur Codex personnel et ses commandes npm sont retirés. L’espace `/recette/`, sa majoration à dix projets et le laboratoire sans IA sont supprimés du parcours hébergé ; les anciennes routes doivent répondre 404. Les projets existants ne sont ni migrés ni effacés par cette suppression. Le Studio retrouve ses commandes visibles, ses quatre onglets Activité, Fichiers, Aperçu et Versions et son bouton Journal, sans Options avancées. Les dernières fonctions du moteur, les contrôles de revue, l’historique, les imports, les droits et le consentement cookies restent en place.
 
+## Parcours commercial local — 29 décembre 2026
+
+`npm run test:commercial` : huit tests de contrats et d’intégration. Les Workers Studio, comptes et moteur communiquent par liaisons privées dans Miniflare. L’essai intégré passe par une inscription D1 et un OTP de test, le refus avant connexion, l’acceptation versionnée des conditions, Stripe Checkout et un webhook signé, une recharge répétée puis remboursée, la génération avec réservation et décompte, la synchronisation du dépôt, la publication avec sonde publique locale puis l’impayé et la fermeture des droits. Les identifiants, le modèle, la messagerie, les réponses Stripe et GitHub et le routage public sont fictifs. Le test de domaine simule DNS et Cloudflare for SaaS. Les tests opérateur contrôlent la signature, l’origine, l’autorisation, le rejeu et la concurrence de versions. Le test de compte inclut également réinitialisation, invalidation du code, changement de rôle et révocation.
+
+Les essais de production doivent mesurer séparément les coûts facturés sur les modèles autorisés, les délais du programme de sauvegardes, l’envoi effectif des OTP et alertes et l’obtention du certificat. Les incidents d’envoi sont enregistrés ; l’email reste un canal de notification sans garantie de réception. Pour un débit indéterminé, consulter le relevé fournisseur avant tout rapprochement. L’administration ne permet pas d’envoyer une nouvelle demande IA à la place d’un client.
+
+## Livraison du MVP — pilote Atelier Sillage
+
+**Ne pas confondre les deux preuves.** `npm run test:mvp` démarre localement le Studio, un moteur workerd avec réponses déterministes, une file SQLite, Docker et R2 local. Le test passe par le formulaire de création, recharge le Studio, exerce le menu dans le cadre isolé, confirme la publication, vérifie les deux langues sur téléphone et ordinateur et contrôle les choix cookies dans une nouvelle session. Il demande ensuite une modification, vérifie que l’ancienne version reste en ligne avant confirmation, republie, simule une limite fournisseur, teste un conflit de génération et restaure puis retire le site. La voie localhost ne fait pas de push GitHub. Les tests de `runner/deployment.test.mjs` couvrent séparément le connecteur et les alarmes avec services simulés. Aucun de ces succès ne vaut preuve d’autonomie IA distante.
+
+### Vérification réelle, hors CI
+
+Utiliser un **nouveau** projet pilote de production, dans un espace de test autorisé avec offre active. Ne jamais employer de site client ni le scénario privé Terre Claire. Prérequis : budgets et modèle approuvés, identité de propriétaire, poste de vérification isolé, coffre opérationnel, compte technique `gh` ayant la lecture du seul nouveau dépôt nécessaire. Régler `HWS_STUDIO_HOST` et `HWS_AGENT_DELIVERY_ZONE` sur les hôtes de production HWS approuvés, sans protocole, et `HWS_PILOT_SCOPE` et `HWS_PILOT_PROJECT` sur les identifiants techniques de l’espace et du projet. Ne pas utiliser de jetons dans ces variables.
+
+1. Depuis le formulaire, envoyer exactement `brief` de `runner/mvp-journey.mjs`, puis fermer le Studio pendant la génération et vérifier la reprise à la réouverture. Ne pas intervenir dans les fichiers ou guider le modèle pendant une mission. Contrôler l’aperçu, la revue et l’isolation avec un second compte. Publier uniquement après accord explicite pour ce pilote.
+2. Après sauvegarde, lancer `HWS_PILOT_TURN=1 npm run check:mvp-live`. S’authentifier manuellement dans la fenêtre de contrôle. Le script ne crée pas de projet et ne lance ni génération ni publication. Il refuse une configuration absente, une revue incomplète, une version différente, un dépôt public ou divergent et une sauvegarde non confirmée. La visite est anonyme, dans un contexte distinct du Studio.
+3. Envoyer `edit` du même fichier. Pendant la correction, contrôler que la première URL montre encore l’ancien horaire. Après revue et confirmation, relancer avec `HWS_PILOT_TURN=2`. Vérifier la stabilité de l’adresse, le même dépôt et un nouvel identifiant de version. Conserver les deux résultats, les temps, les coûts fournisseur et le SHA du SaaS, sans ticket, session ou contenu client. Vérifier indépendamment le retour arrière et la dépublication sur le seul pilote autorisé.
+4. Une erreur, une intervention manuelle de correction, un test bloqué ou un manque de preuve interdit d’annoncer la validation intégrale. L’exercice ne couvre pas l’encaissement, l’expiration des droits, les réservations ou la restauration après perte du compte : les valider séparément avant de vendre ces fonctions.
+
+## Exercice de restauration de projets — 29 décembre 2026
+
+`npm run test:backup` couvre une alarme accélérée sous workerd avec R2 local et le code du coffre appelé dans le banc de test, puis une lecture indépendante sous Node. Le scénario de sinistre utilise SQLite et des objets fictifs : perte des sources, restauration en quarantaine, contrôle de 35 messages, des consignes et annotations, des reçus, du brouillon, de son prédécesseur, du média et de la version avec ses preuves. Un autre essai copie les blocs chiffrés dans un deuxième dossier, supprime la première archive fictive et restaure depuis la seconde. Les dossiers de test sont sur la même machine.
+
+Cas négatifs : mauvaise clé, substitution de projet, bloc altéré, écrasement, autorisation retirée, mutation pendant la copie, source invalide, capture manquante. Le test du Studio vérifie l’affichage d’un retard sans confondre la copie réussie avec le nouveau brouillon. À mesurer après activation : stockage hors compte, verrouillage, séparation effective des rôles, reprise à grande échelle et temps de restauration. Refaire l’exercice mensuellement avec l’infrastructure de récupération.
+
+## File mutualisée — 29 décembre 2026
+
+- `node --test runner/cloudflare/scheduler.test.mjs` : 128 demandes sur 16 espaces fictifs dans SQLite, deux attributions simultanées, rotation et ordre des huit demandes par espace malgré des consultations en ordre inverse. Vérification des plafonds, du rejet des champs imprévus, des annulations et de l’expiration. Une attribution perdue ne redonne pas le jeton ; un ancien jeton ne libère pas le nouveau titulaire.
+- `npm run test:remote` : essai workerd local avec deux missions bloquées en parallèle, deux demandes en attente et une cinquième mission dont le coordinateur est indisponible après une première lecture. Contrôle de l’arrêt, de la pause après attente prolongée (horloge simulée dans le projet de test), du redémarrage du Worker et du double clic sur la reprise. Vérification du compteur et de l’unicité de la lecture et du message final.
+- `npm run test:automation -- --reporter=dot --quiet --workers=1` : état en attente visible à 320 px, bouton d’arrêt utilisable, requête unique avec le bon identifiant. `npm run check:remote` : vérifier la migration `v2` et la présence du binding sur le moteur seul, en simulation Wrangler.
+- Avant activation distante : laisser terminer les anciennes missions, déployer le binding avec le code du moteur. Mesurer les délais par espace, les coûts des alarmes, la charge du coordinateur et la récupération d’un créneau après panne sur un environnement autorisé. Les essais SQLite ne sont pas une mesure du débit de Cloudflare.
+
+## Reprise, isolation et revue d’un export — 28 décembre 2026
+
+Contrôles locaux sur données fictives, sans appel payant :
+
+- `npm run test:remote` : 54 tests réussis. Refus d’une reprise sur un autre espace, une autre mission ou une révision différente ; préparation interrompue récupérable une seule fois ; arrêt sur envoi incertain. Retrait des droits entre deux écritures. Redémarrage de workerd après refus de capacité, pour une sauvegarde manuelle et pour un lot IA : même révision, pas de répétition des écritures ni de réponse IA supplémentaire.
+- Copie D1 : refus des lots mixtes, non autorisés ou désordonnés ; transaction annulée en cas de collision. Perte d’accusé simulée sur SQLite : même lot après réouverture, puis message suivant. L’autorisation d’écriture du test D1 est simulée ; le chemin local de réplication via le répertoire est exercé par `npm run test:builder` (38 tests réussis).
+- Révision restaurée du projet fictif : audit Chromium sans nouvelle compilation ni nouvelle version, approbation de l’export contrôlé. Refus de publication avec l’approbation d’un autre export. `npm run test:automation -- --reporter=dot --quiet --workers=1` : 20 tests réussis dans le Studio local.
+- Avant mise en service : vérifier que les missions de l’ancienne version sont terminées, puis tester les droits réels, la reprise après indisponibilité et les coûts sur le compte HWS. Ces résultats ne valident pas `site1` ni la campagne autonome avec fournisseur distant.
+
 ## Recette du moteur autonome — 24 décembre 2026
 
 ### Condition de réussite de la campagne distante avec IA réelle

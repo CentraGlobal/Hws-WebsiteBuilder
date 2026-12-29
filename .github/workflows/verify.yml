@@ -8,7 +8,7 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -25,6 +25,9 @@ jobs:
       - run: npm run test:builder
       - run: npm run test:multisite
       - run: npm run sandbox:prepare
+      - run: npm run check:production
+      - run: npm run test:commercial
+      - run: npm run test:mvp
       - run: npm run test:remote
       - run: npm run test:isolated
       - run: npm run test:delivery

@@ -134,7 +134,7 @@ test('Dépôt par site : aucun rattachement après collision ; droits, contenu e
   const other=repository();await other.run();other.state.repo.id=94;await assert.rejects(other.run);
 });
 
-function publication(t){
+function publication(t,assets=false){
   const repositoryMock=repository();
   const {project,rid}=repositoryMock.args;
   const channel={scope:'space',project,host:'sample',origin:'https://sample.example.test'};
@@ -149,22 +149,32 @@ function publication(t){
     },
   };
   const html=Buffer.from('<h1>Atelier</h1>');
-  const index=Buffer.from(JSON.stringify({rid,entries:[{path:'index.html',size:html.length,offset:0,digest:createHash('sha256').update(html).digest('hex')}]}));
+  const files=[['index.html',html],...(assets?[['style.css',Buffer.from('body{}')],['app.js',Buffer.from('void 0')]]:[])];
+  let bytes=0;
+  const entries=files.map(([path,body])=>{
+    const offset=bytes;bytes+=body.length;
+    return {path,size:body.length,offset,digest:createHash('sha256').update(body).digest('hex')};
+  });
+  const index=Buffer.from(JSON.stringify({rid,entries}));
   const length=Buffer.alloc(4);length.writeUInt32BE(index.length);
-  const data=Buffer.concat([length,index,html]);
-  const snap={state:'idle',selected:rid,revision:1,repository:'pending',build:{phase:'ready',revision:1},review:{decision:'verified',revision:1,checks:1},
-    versions:[{rid,revision:1,bytes:html.length,files:1,duration:20,createdAt:new Date().toISOString(),checks:[390,1440].map(width=>({width,h1:1,title:'Atelier',lang:'fr',overflow:false}))}]};
+  const data=Buffer.concat([length,index,...files.map(([,body])=>body)]);
+  const snap={state:'idle',selected:rid,verifiedRelease:rid,revision:1,repository:'pending',build:{phase:'ready',revision:1},review:{decision:'verified',revision:1,checks:1},
+    versions:[{rid,revision:1,bytes,files:files.length,duration:20,createdAt:new Date().toISOString(),checks:[390,1440].map(width=>({width,h1:1,title:'Atelier',lang:'fr',overflow:false}))}]};
   const jobs=()=>new Deployments(storage);
   const target={bucket,channel,authorized:()=>true,agent:{snapshot:async()=>snap,artifact:async()=>data,syncRelease:async(p,r,id)=>{
     assert.ok(jobs().permits(p,r,id));const result=await repositoryMock.run();if(result.done)snap.repository='synced';return result;
   }}};
   const status=async()=>jobs().status(project,await hostingStatus(bucket,channel,true));
   const input={action:'publish',rid,generation:0};
-  const fake={invalid:false};
+  const fake={invalid:false,visits:[]};
   t.mock.method(globalThis,'fetch',async request=>{
-    assert.equal(request.url,channel.origin+'/');assert.equal(request.redirect,'error');
-    const view=await status();assert.equal(view.deployment.phase,'verifying');assert.equal(view.url,undefined);
-    return new Response(fake.invalid?'not the deployed site':html,{headers:{'X-HWS-Release':rid}});
+    const url=new URL(request.url);assert.equal(url.origin,channel.origin);assert.equal(request.redirect,'error');
+    fake.visits.push(url.pathname);
+    const view=await status();assert.equal(view.deployment.phase,'verifying');assert.notEqual(view.current,rid);
+    if(url.pathname==='/style.css')return new Response('body{}',{headers:{'X-HWS-Release':rid,'Content-Type':'text/css'}});
+    if(url.pathname==='/app.js')return new Response(fake.brokenScript?'different':'void 0',{headers:{'X-HWS-Release':rid,'Content-Type':'text/javascript'}});
+    assert.equal(url.pathname,'/');
+    return new Response(fake.invalid?'not the deployed site':html,{headers:{'X-HWS-Release':rid,'Content-Type':'text/html; charset=utf-8'}});
   });
   return {state:repositoryMock.state,jobs,snap,data,status,input,target,fake,tick:async()=>{
     const queue=storage.kv.get('deploy:scheduled');queue[project]=0;storage.kv.put('deploy:scheduled',queue);
@@ -186,6 +196,8 @@ test('Publication persistante : un seul push, vérification publique avant réus
 
 test('Publication : révision non vérifiée, paquet corrompu ou autorisation retirée bloquent la diffusion',async t=>{
   const {jobs,target,input,tick,status,state,snap,data}=publication(t);
+  snap.verifiedRelease=randomUUID();await assert.rejects(jobs().start(target,input),{status:422});
+  snap.verifiedRelease=input.rid;
   snap.review.decision='incomplete';await assert.rejects(jobs().start(target,input),{status:422});
   snap.review.decision='verified';await jobs().start(target,input);data[data.length-1]^=1;await tick();
   assert.equal((await status()).deployment.phase,'failed');assert.equal(state.created,0);
@@ -199,9 +211,41 @@ test('Publication : le mauvais HTML public avec un HTTP 200 provoque le retour �
   const final=await status();assert.equal(final.deployment.phase,'failed');assert.equal(final.generation,2);assert.equal(final.url,undefined);
 });
 
+test('Incident : réponse Git perdue, reprise sans second push et vérification des styles et scripts',async t=>{
+  const {jobs,target,input,tick,status,state,fake}=publication(t,true);
+  await jobs().start(target,input);await tick();state.lost=true;await tick();
+  const pending=(await status()).deployment;
+  assert.equal(pending.phase,'saving');assert.equal(pending.incident,'saving');assert.ok(pending.retryAt>Date.now());
+  state.lost=false;await tick();await tick();
+  assert.equal((await status()).deployment.phase,'online');assert.equal(state.pushed,1);
+  assert.deepEqual(fake.visits,['/','/style.css','/app.js']);
+});
+
+test('Incident : JS altéré, échec R2 pendant le retour arrière, redémarrage sans réapprouver la version rejetée',async t=>{
+  const {jobs,target,input,tick,status,state,fake,snap}=publication(t,true);
+  const previous=randomUUID(),key=`agent-sites/${target.channel.host}/head`;
+  const prior={scope:target.channel.scope,project:target.channel.project,generation:1,current:previous,history:[{...snap.versions[0],rid:previous}]};
+  await target.bucket.put(key,JSON.stringify(prior),{onlyIf:{etagDoesNotMatch:'*'}});
+  const put=target.bucket.put;
+  let failed=false;
+  target.bucket.put=async(path,data,options)=>{
+    if(path===key&&JSON.parse(data).generation===3&&!failed){failed=true;throw Error('R2 unavailable');}
+    return put(path,data,options);
+  };
+  fake.brokenScript=true;
+  await jobs().start(target,{...input,generation:1});await tick();await tick();await tick();
+  const pending=await status();assert.equal(pending.deployment.incident,'restoration');
+  assert.equal(pending.deployment.phase,'verifying');assert.ok(pending.deployment.retryAt);
+  assert.deepEqual(fake.visits,['/','/style.css','/app.js']);
+  fake.brokenScript=false;await tick();
+  const final=await status();assert.equal(final.deployment.phase,'failed');assert.equal(final.current,previous);
+  assert.equal(final.generation,3);assert.equal(state.pushed,1);assert.equal(fake.visits.length,3);
+  assert.equal((await (await target.bucket.get(key)).json()).current,previous);
+});
+
 test('Quota sans réponse : seule la version déjà validée et intacte peut continuer le parcours de publication',async t=>{
   const {jobs,target,input,tick,status,state,snap}=publication(t);
-  Object.assign(snap,{state:'paused',pauseReason:'quota',calls:0});
+  Object.assign(snap,{state:'paused',pauseReason:'quota',calls:0,verifiedRelease:undefined});
   const reject=()=>assert.rejects(jobs().start(target,input),{status:422});
   await reject();
   snap.verifiedRelease=randomUUID();await reject();

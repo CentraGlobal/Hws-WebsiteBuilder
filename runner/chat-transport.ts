@@ -10,7 +10,10 @@ const invalid=()=>failure('invalid_response');
 
 function complete(payload:unknown):Result {
   const parsed=parseCompletion(payload);
-  return parsed.message?{status:200,payload:parsed.message}:failure(parsed.reason);
+  if(!parsed.message)return failure(parsed.reason);
+  const usage=(payload as {usage?:Record<string,unknown>})?.usage;
+  const input=usage?.input_tokens??usage?.prompt_tokens,output=usage?.output_tokens??usage?.completion_tokens;
+  return {status:200,payload:Number.isSafeInteger(input)&&Number.isSafeInteger(output)?{...parsed.message,usage:{input,output}}:parsed.message};
 }
 
 function assembler() {

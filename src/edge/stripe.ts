@@ -56,7 +56,8 @@ export class StripeClient {
     if (idempotency) headers.set('Idempotency-Key', idempotency);
     const failure = () => new HttpError(502, 'Le service de paiement est indisponible. Réessayez.');
     try {
-      const response = await this.transport(`https://api.stripe.com/v1/${path}`, { method: form ? 'POST' : 'GET', body: form, headers, redirect: 'error', signal: AbortSignal.timeout(10_000) });
+      const send=this.transport;
+      const response = await send(`https://api.stripe.com/v1/${path}`, { method: form ? 'POST' : 'GET', body: form, headers, redirect: 'error', signal: AbortSignal.timeout(10_000) });
       if (!response.ok) { await response.body?.cancel().catch(() => undefined); throw failure(); }
       const bytes = await readBytes(response, 256 * 1024);
       return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
@@ -86,7 +87,7 @@ export class StripeClient {
     const raw = await this.request(`subscriptions/${subscriptionId.parse(id)}`);
     const schema = z.object({ id: subscriptionId, customer: customerId, status: z.string(), metadata: z.object({ hws_workspace: workspaceId }), items: z.object({ data: z.array(z.object({ price: z.object({ id: z.string() }), current_period_end: z.number().int().positive() })).length(1) }) });
     const result = schema.safeParse(raw);
-    if (!result.success) throw new HttpError(422, 'Abonnement HWS non reconnu.');
+    if (!result.success||result.data.id!==id) throw new HttpError(422, 'Abonnement HWS non reconnu.');
     const entry = result.data;
     const first = entry.items.data[0];
     const plan = offerIds.find(id => this.config.prices[id] === first.price.id);

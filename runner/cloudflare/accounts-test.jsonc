@@ -1,0 +1,5 @@
+{
+  "name":"hws-site-builder-account-test","main":"./account-fixture.mjs","compatibility_date":"2026-12-01",
+  "compatibility_flags":["nodejs_compat"],"workers_dev":false,"preview_urls":false,
+  "d1_databases":[{"binding":"ACCOUNTS","database_name":"hws-site-builder-accounts-test","database_id":"00000000-0000-4000-8000-000000000009"}]
+}

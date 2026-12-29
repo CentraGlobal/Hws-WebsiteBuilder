@@ -64,7 +64,7 @@ function SessionGate(){
   if(issue)return <main className="loading"><Brand/><p role="alert">Impossible de vérifier la session.</p><button className="button secondary" onClick={()=>location.reload()}>Réessayer</button></main>;
   if(!account)return loading;
   const profile=account.profile??undefined;
-  if(account.enabled&&(!profile||new URLSearchParams(location.search).get('vue')==='compte'))return <Accounts key={profile?.contextId} profile={profile}/>;
+  if(account.enabled&&(!profile||new URLSearchParams(location.search).get('vue')==='compte'))return <Accounts key={profile?.contextId} profile={profile} termsVersion={account.termsVersion}/>;
   return editorId?<EditorEntry key={profile?.contextId} id={editorId} profile={profile}/>:<Dashboard key={profile?.contextId} profile={profile}/>;
 }
 createRoot(document.querySelector('#root')!).render(<Suspense fallback={loading}>

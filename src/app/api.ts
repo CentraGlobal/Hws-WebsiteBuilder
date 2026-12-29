@@ -31,7 +31,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 }
 const payload = (method: string, body: unknown): RequestInit => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 export const accountApi={
-  current:(signal?:AbortSignal)=>call<{enabled:boolean;profile?:Profile|null}>('account',{signal,cache:'no-store'}),
+  current:(signal?:AbortSignal)=>call<{enabled:boolean;profile?:Profile|null;termsVersion?:string}>('account',{signal,cache:'no-store'}),
   submit:(command:Command,body:object={})=>call<{step:'verify'|'reset'|'login'|'challenge'|'done'}>('account/'+command,payload('POST',body)),
 };
 export const projectsApi = {
@@ -94,6 +94,7 @@ export function automationApi(id: string) {
   return {
     snapshot: (signal?: AbortSignal) => call<AutomationSnapshot & { name: string }>(root, { signal }),
     hosting: (signal?: AbortSignal) => call<HostingStatus>(`${root}/hosting`,{signal}),
+    domain:(input?:import('../site/domains').DomainAction)=>call<import('../site/domains').Domain|null>(`${root}/domain`,input?payload('POST',input):{cache:'no-store'}),
     proof:(rid:string,width:390|1440)=>`/api/${root}/proofs/${rid}/${width}`,
     changeHosting: (input:PublicationDecision) => call<HostingStatus>(`${root}/hosting`,payload('POST',input)),
     capabilities: (signal?: AbortSignal) => call<RuntimeCapabilities>(`${root}/capabilities`, { signal }),

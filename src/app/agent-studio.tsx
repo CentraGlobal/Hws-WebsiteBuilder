@@ -22,6 +22,7 @@ const runLabel = { idle: 'Disponible', queued: 'Demande reçue', running: 'Trava
 function progressText(site:Snapshot){
   if(site.state!=='running'&&site.state!=='queued')return runLabel[site.state];
   if(site.permissions.length)return 'Votre accord est nécessaire';
+  if(site.waitingSince)return 'En file d’attente · démarrage automatique dès qu’une place se libère.';
   if(site.retryAt)return `Service occupé · reprise automatique à ${new Date(site.retryAt).toLocaleTimeString('fr-FR')}`;
   if(site.agent==='plan')return 'Analyse de votre demande…';
   if(site.build?.phase==='checking')return 'Vérification sur téléphone et ordinateur…';
@@ -41,6 +42,10 @@ function progressText(site:Snapshot){
 const toolLabel = { pending: 'En attente', running: 'En cours', completed: 'Terminé', error: 'Échec' } as const;
 const reviewLabel={verified:'Revue effectuée par le modèle',fix:'Corrections identifiées',missing_input:'Informations à compléter',incomplete:'Revue incomplète · résultat non validé'};
 const pauseText={
+  credits:'Crédits insuffisants pour la prochaine étape. Consultez Offre et crédits, puis réessayez.',
+  limit:'Plafond de crédits atteint. Vérifiez votre consommation avant de reprendre.',
+  billing:'Ce modèle ne peut pas être facturé pour le moment. Contactez HWS.',
+  reconcile:'La consommation doit être vérifiée par HWS avant la reprise. Votre brouillon est conservé.',
   capacity:'Les espaces de travail sont occupés. Votre brouillon est conservé. Réessayez dans quelques instants.',
   review:'Les vérifications ne sont pas terminées. Votre brouillon est conservé. Vous pouvez reprendre la même demande.',
   missing_input:'Une information manque pour continuer. Répondez à l’assistant dans la discussion.',
@@ -357,6 +362,8 @@ export default function AgentStudio({ projectId, name, historical = false, previ
           </ol>}
           {!retired&&(snapshot.state==='paused'||snapshot.canRetry)&&chosen===snapshot.model&&<section className="agent-pause" aria-label="Suite de la session">
             <Info size={16} aria-hidden="true"/><p role="status">{snapshot.pauseReason?pauseText[snapshot.pauseReason]:snapshot.canRetry?'Le modèle n’a pas pu terminer la demande.':'La génération a été suspendue.'}</p>
+            {canDeploy&&['limit','credits'].includes(snapshot.pauseReason??'')&&<a className="button secondary" href="/?vue=offre" target="_blank" rel="noopener noreferrer">Offre et crédits</a>}
+            {['billing','reconcile'].includes(snapshot.pauseReason??'')&&<a className="button secondary" href="/assistance" target="_blank" rel="noopener noreferrer">Contacter HWS</a>}
             {snapshot.canRetry&&<button type="button" title="Relancer la dernière demande avec le modèle et le profil d’origine" disabled={!modelReady||!!syncError||busy||locked||retriedTurn===snapshot.turn||dirty} onClick={retryLast}><RotateCcw size={15}/>Réessayer</button>}
           </section>}
           {composer}

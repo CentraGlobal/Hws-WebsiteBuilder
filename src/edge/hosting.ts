@@ -56,17 +56,36 @@ export function checkedVersion(snap:AutomationSnapshot,rid:string,requireReview:
   return snap.versions!.find(v=>v.rid===rid)!;
 }
 
-export type Verification={previous:Head;homepage:string};
+type Probe={path:string;digest:string};
+export type Verification={previous:Head;homepage:string;resources?:Probe[]};
+// Bound public probes independently of the uploaded manifest. Check each
+// category before filling remaining slots with other scripts and styles.
+function probes(entries:z.infer<typeof entry>[]){
+  const files=entries.filter(e=>e.path!=='index.html'&&/\.(?:html?|css|m?js)$/i.test(e.path));
+  const selected=new Set<z.infer<typeof entry>>();
+  for(const pattern of [/\.css$/i,/\.m?js$/i,/\.html?$/i]){
+    const file=files.find(f=>pattern.test(f.path));if(file)selected.add(file);
+  }
+  return [...new Set([...selected,...files])].slice(0,8).map(({path,digest})=>({path,digest}));
+}
 // Also used by the alarm after a restart between the pointer write and the public GET.
-export async function verifyActivation(bucket:R2Bucket,c:Channel,rid:string,{previous,homepage}:Verification,authorized:()=>boolean) {
+export async function verifyActivation(bucket:R2Bucket,c:Channel,rid:string,{previous,homepage,resources=[]}:Verification,authorized:()=>boolean,onFailure?:()=>void) {
   const {head,etag}=await load(bucket,c);
   if(!etag||head.current!==rid||head.generation!==previous.generation-1)throw conflict();
   try {
     if(!authorized())throw conflict();
-    const request=new Request(c.origin+'/',{redirect:'error',signal:AbortSignal.timeout(12000),headers:{'Cache-Control':'no-cache'}});
-    const check=new URL(c.origin).hostname.endsWith('.localhost')?await deliverSite(bucket,request,c.host,async scope=>scope===c.scope&&authorized(),true):await fetch(request);
-    if(check.status!==200||check.headers.get('X-HWS-Release')!==rid||await digest(await readBytes(check,4000000))!==homepage||!authorized())throw conflict();
+    const local=new URL(c.origin).hostname.endsWith('.localhost');
+    const signal=AbortSignal.timeout(25000);
+    for(const file of [{path:'',digest:homepage},...resources]){
+      if(!authorized()||file.path&&!pathOk(file.path))throw conflict();
+      const request=new Request(c.origin+'/'+file.path.split('/').map(encodeURIComponent).join('/'),{redirect:'error',signal,headers:{'Cache-Control':'no-cache'}});
+      const check=local?await deliverSite(bucket,request,c.host,async scope=>scope===c.scope&&authorized(),true):await fetch(request);
+      const type=check.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
+      if(check.status!==200||check.headers.get('X-HWS-Release')!==rid||type!==mime(file.path||'index.html')||
+        await digest(await readBytes(check,4000000))!==file.digest||!authorized())throw conflict();
+    }
   } catch {
+    onFailure?.();
     // Never undo someone else's newer release during a failed health check.
     if(!await bucket.put(pointer(c.host),JSON.stringify(previous),{onlyIf:{etagMatches:etag}}))throw conflict();
     throw new HttpError(502,'Vérification de la page en ligne impossible. L’état précédent a été rétabli.');
@@ -77,11 +96,11 @@ export async function verifyActivation(bucket:R2Bucket,c:Channel,rid:string,{pre
 }
 
 /** Upload once, then atomically switch the channel. An interrupted transfer cannot replace an active release. */
-export async function changeHosting(bucket:R2Bucket,c:Channel,agent:AgentRuntime,input:PublicationDecision,authorized:()=>boolean,beforeSwitch?:(value:Verification)=>void) {
+export async function changeHosting(bucket:R2Bucket,c:Channel,agent:AgentRuntime,input:PublicationDecision,authorized:()=>boolean,beforeSwitch?:(value:Verification)=>void,onFailure?:()=>void) {
   const {head,etag}=await load(bucket,c);
   const previous={...head,generation:head.generation+2};
   const local=new URL(c.origin).hostname.endsWith('.localhost');
-  let homepage:string|undefined;
+  let homepage:string|undefined,resources:Probe[]=[];
   const {action,rid}=input;
   if(input.generation!==head.generation) throw conflict();
   if(action==='offline') {
@@ -95,6 +114,7 @@ export async function changeHosting(bucket:R2Bucket,c:Channel,agent:AgentRuntime
       const version=checkedVersion(snap,rid,!local);
       const {index,content}=await checkPackage(await agent.artifact(c.project,rid),version);
       homepage=index.entries.find(file=>file.path==='index.html')!.digest;
+      resources=probes(index.entries);
       const checksum=await digest(content);
       const saved=await bucket.put(key,content,{onlyIf:{etagDoesNotMatch:'*'},customMetadata:{checksum}});
       if(!saved && (await bucket.head(key))?.customMetadata?.checksum!==checksum) throw conflict();
@@ -105,26 +125,32 @@ export async function changeHosting(bucket:R2Bucket,c:Channel,agent:AgentRuntime
       if(checkedVersion(latest,rid,!local).revision!==version.revision||latest.repository!==snap.repository)throw conflict();
       head.history=[version,...head.history.filter(v=>v.rid!==rid)].slice(0,6);
     } else {
-      if(!head.history.some(row=>row.rid===rid)||!await bucket.head(key)||!await bucket.head(key+'.json')) throw new HttpError(404,'Version de restauration introuvable.');
+      const version=head.history.find(row=>row.rid===rid);
+      const table=version&&await bucket.get(key+'.json');
+      if(!version||!table||!await bucket.head(key)) throw new HttpError(404,'Version de restauration introuvable.');
+      const index=manifest.parse(await table.json());
+      homepage=index.entries.find(file=>file.path==='index.html')?.digest;
+      if(index.rid!==rid||!homepage||index.entries.length!==version.files)throw conflict();
+      resources=probes(index.entries);
       head.history=[...head.history.filter(v=>v.rid===rid),...head.history.filter(v=>v.rid!==rid)];
     }
     head.current=rid;
   }
   if(!authorized()) throw new HttpError(403,'L’autorisation de diffusion a changé.');
   head.generation++;
-  if(homepage)beforeSwitch?.({previous,homepage});
+  if(homepage)beforeSwitch?.({previous,homepage,resources});
   const switched=await bucket.put(pointer(c.host),JSON.stringify(head),{onlyIf:etag?{etagMatches:etag}:{etagDoesNotMatch:'*'}});
   if(!switched)throw conflict();
-  if(homepage)return verifyActivation(bucket,c,rid,{previous,homepage},authorized);
+  if(homepage)return verifyActivation(bucket,c,rid,{previous,homepage,resources},authorized,onFailure);
   return hostingStatus(bucket,c,true);
 }
 
-export async function deliverSite(bucket:R2Bucket,request:Request,host:string,allowed:(scope:string)=>Promise<boolean>,local:boolean,expectedProject?:string) {
+export async function deliverSite(bucket:R2Bucket,request:Request,host:string,allowed:(scope:string,project:string)=>Promise<boolean>,local:boolean,expectedProject?:string) {
   const absent=()=>new Response('Page introuvable.',{status:404,headers:{'Cache-Control':'no-store'}});
   if(!['GET','HEAD'].includes(request.method))return new Response(null,{status:405,headers:{Allow:'GET, HEAD'}});
   const record=await bucket.get(pointer(host));if(!record) return absent();
   const head=headSchema.parse(await record.json());
-  if(!head.current||expectedProject&&head.project!==expectedProject||!await allowed(head.scope))return absent();
+  if(!head.current||expectedProject&&head.project!==expectedProject||!await allowed(head.scope,head.project))return absent();
   const key=bundle(host,head.current);
   const table=await bucket.get(key+'.json');if(!table) return absent();
   const index=manifest.parse(await table.json());if(index.rid!==head.current) return absent();
@@ -136,9 +162,14 @@ export async function deliverSite(bucket:R2Bucket,request:Request,host:string,al
   const headers=new Headers({'Content-Type':mime(file.path)!,'X-Content-Type-Options':'nosniff','Cache-Control':'no-cache','Referrer-Policy':'strict-origin-when-cross-origin',
     'Content-Security-Policy':"base-uri 'self'; frame-ancestors 'none'; object-src 'none'; worker-src 'none'",'ETag':`"${file.digest}"`});
   headers.set('X-HWS-Release',head.current);
+  const type=mime(file.path)!;
+  if(type.startsWith('text/'))headers.set('Content-Type',type+'; charset=utf-8');
   if(local) headers.set('X-Robots-Tag','noindex, nofollow');
   if(request.headers.get('If-None-Match')===headers.get('ETag'))return new Response(null,{status:304,headers});
   if(request.method==='HEAD'||!file.size)return new Response(null,{headers});
   const data=await bucket.get(key,{range:{offset:file.offset,length:file.size}});
-  return data?new Response(data.body,{headers}):absent();
+  if(!data)return absent();
+  const bytes=await readBytes(new Response(data.body),file.size);
+  if(bytes.length!==file.size||await digest(bytes)!==file.digest)return absent();
+  return new Response(new Uint8Array(bytes),{headers});
 }

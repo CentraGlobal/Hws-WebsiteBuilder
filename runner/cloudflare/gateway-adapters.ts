@@ -98,5 +98,5 @@ export async function gatewayOutput(model:Model,response:Response){
   if(new Set(calls.map(c=>c.id)).size!==calls.length)throw Error('Duplicate tool call');
   for(const c of calls)JSON.parse(c.function.arguments);
   const message={content:texts.join('\n')||null,...(calls.length?{tool_calls:calls}:{})};
-  return Response.json({choices:[{message,finish_reason:calls.length?'tool_calls':'stop'}]});
+  return Response.json({choices:[{message,finish_reason:calls.length?'tool_calls':'stop'}],usage:raw.usage});
 }
