@@ -7,6 +7,49 @@ const headers={origin,'content-type':'application/json'};
 const prompt='  Analyse https://example.org/ avec les outils du modèle.\nÉcris les fichiers dans la structure que tu choisis.  ';
 const input=(name:string)=>({kind:'automation',name,model:'fixture/native-stack',prompt,requestId:crypto.randomUUID()});
 
+test('Versions : présenter une sauvegarde retardée sans la confondre avec la version courante',async({page})=>{
+  const project=await createTestProject(page.request,'Copie privée','blank');
+  const model='fixture/site';
+  await page.route(`**${project.api}/automation**`,route=>{
+    const url=route.request().url();
+    if(url.endsWith('/hosting'))return route.fulfill({json:{canPublish:false,generation:0,history:[]}});
+    if(url.endsWith('/capabilities'))return route.fulfill({json:{runtime:'Test',canCreate:true,models:[{id:model,label:'Test',provider:'Test'}],tools:[]}});
+    return route.fulfill({json:{state:'idle',model,revision:7,steps:[],permissions:[],backup:{status:'delayed',at:Date.now()-3600000,revision:6}}});
+  });
+  await page.goto(project.editor);await page.getByRole('button',{name:'Refuser l’optionnel'}).click();
+  await page.getByRole('button',{name:'Versions',exact:true}).click();
+  await expect(page.getByText(/Copie de secours retardée/)).toContainText('révision 6');
+});
+
+test('Domaine personnalisé : instructions DNS, vérification et déconnexion confirmée',async({page})=>{
+  const project=await createTestProject(page.request,'Domaine privé','blank');
+  const model='fixture/site',proof=crypto.randomUUID(),host='www.atelier.example.org';
+  let current:null|{host:string;proof:string;target:string;status:string}=null;
+  const actions:string[]=[];
+  await page.route(`**${project.api}/automation**`,route=>{
+    const request=route.request(),url=request.url();
+    if(url.endsWith('/hosting'))return route.fulfill({json:{canPublish:true,generation:1,history:[],domains:true}});
+    if(url.endsWith('/domain')){
+      if(request.method()==='POST'){
+        const value=request.postDataJSON();actions.push(value.action);
+        if(value.action==='add'){expect(value.host).toBe(host);current={host,proof,target:'connect.example.org',status:'dns'};}
+        else {expect(value.proof).toBe(proof);if(value.action==='remove')current=null;else if(current)current.status='active';}
+      }
+      return route.fulfill({body:JSON.stringify(current),contentType:'application/json'});
+    }
+    if(url.endsWith('/capabilities'))return route.fulfill({json:{runtime:'Test',canCreate:true,models:[{id:model,label:'Test',provider:'Test'}],tools:[]}});
+    return route.fulfill({json:{state:'idle',model,revision:1,steps:[],permissions:[]}});
+  });
+  await page.goto(project.editor);await page.getByRole('button',{name:'Refuser l’optionnel'}).click();
+  await page.getByRole('button',{name:'Versions',exact:true}).click();
+  const box=page.getByLabel('Domaine personnalisé');
+  await box.getByLabel('Sous-domaine du site').fill(host);await box.getByText('Connecter',{exact:true}).click();
+  await expect(box).toContainText(proof);await box.getByText('Vérifier DNS et SSL').click();await expect(box).toContainText('Domaine connecté');
+  await box.getByText('Déconnecter',{exact:true}).click();await page.getByRole('button',{name:'Annuler'}).click();
+  expect(actions).toEqual(['add','check']);await box.getByText('Déconnecter',{exact:true}).click();await page.getByText('Confirmer le retrait').click();
+  await expect(box.getByLabel('Sous-domaine du site')).toBeVisible();expect(actions).toEqual(['add','check','remove']);
+});
+
 test('publication : suivi serveur après rechargement, sans nouvelle demande ni succès anticipé',async({page})=>{
   const project=await createTestProject(page.request,'Atelier publication','blank');
   const rid=crypto.randomUUID(),operation=crypto.randomUUID(),model='fixture/site';
@@ -155,6 +198,32 @@ test('pause après vérification : accès tactile à l’aperçu et préparation
     snapshot.revision=21;await page.reload();
     await expect(page.getByText('L’aperçu affiche la version précédente.')).toBeVisible();await expect(page.getByText(/Revue incomplète/)).toHaveCount(0);expect(posts).toBe(0);
   } finally {await context.close();}
+});
+
+test('file partagée : état visible et arrêt ciblé sur mobile sans nouvel envoi',async({page})=>{
+  const project=await createTestProject(page.request,'File partagée','blank');
+  const model='fixture/native-stack',runId=crypto.randomUUID();
+  const base={model,steps:[],permissions:[],calls:0,revision:1,turn:1};
+  const posts:Array<[string,unknown]>=[];
+  await page.route(`**${project.api}/automation**`,route=>{
+    const req=route.request();
+    if(req.method()!=='GET'){
+      posts.push([new URL(req.url()).pathname,req.postDataJSON()]);
+      return route.fulfill({status:202,json:{accepted:true}});
+    }
+    if(req.url().endsWith('capabilities'))return route.fulfill({json:{runtime:'Recette',models:[{id:model,label:'Test',provider:'Test'}],canCreate:true,tools:[]}});
+    return route.fulfill({json:posts.length?{...base,state:'failed',error:'Travail arrêté.'}:
+      {...base,state:'queued',runId,waitingSince:Date.now()-1000,retryAt:Date.now()+3000}});
+  });
+  await page.setViewportSize({width:320,height:740});
+  await page.goto(project.editor);await page.getByRole('button',{name:'Refuser l’optionnel'}).click();
+  const notice=page.locator('.agent-workbench-status').getByText(/En file d’attente/);
+  await expect(notice).toBeVisible();
+  const stop=page.getByRole('button',{name:'Arrêter',exact:true});
+  await expect(stop).toBeEnabled();
+  expect(await stop.evaluate(el=>el.getBoundingClientRect().height>=44&&document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await stop.click();await expect(notice).toHaveCount(0);
+  expect(posts).toEqual([[`${project.api}/automation/abort`,{runId}]]);
 });
 
 test('génération longue : relance uniquement au clic, sans transmettre le brouillon',async({browser},info)=>{
