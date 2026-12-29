@@ -10,7 +10,8 @@ const units=z.int().min(1).max(1000000);
 const rate=z.strictObject({input:units,output:units,maxInput:z.int().min(1).max(2000000),maxOutput:z.int().min(1).max(8192)});
 const policy=z.strictObject({daily:units,mission:units,microUSDPerCredit:units,rates:z.record(automationModelId,rate)});
 export type Policy=z.infer<typeof policy>;
-export const chargeRequest=z.strictObject({project:z.uuid(),run:z.uuid(),step:z.uuid(),model:automationModelId});
+export const chargeRequest=z.strictObject({project:z.uuid(),run:z.uuid(),step:z.uuid(),model:automationModelId,
+  estimate:z.strictObject({input:z.int().positive().max(2000000),output:z.int().positive().max(8192)})});
 type Request=z.infer<typeof chargeRequest>;
 export const measurement=z.strictObject({input:z.int().nonnegative().max(2000000),output:z.int().nonnegative().max(1000000)}).refine(v=>v.input+v.output>0);
 export const finishRequest=chargeRequest.extend({outcome:z.union([measurement,z.literal('refused'),z.literal('uncertain')])});
@@ -30,9 +31,7 @@ export function parsePolicy(raw?:string){
 }
 export function budget(kv:KV,p:Policy,now:number){
   const cap=kv.get<number>('meter:limit');
-  const prices=Object.entries(p.rates).map(([model,r])=>({model,reserve:Math.ceil(cost(r,r.maxInput,r.maxOutput)/p.microUSDPerCredit),
-    inputPerThousand:r.input/p.microUSDPerCredit,outputPerThousand:r.output/p.microUSDPerCredit}));
-  return {daily:Math.min(cap??p.daily,p.daily),mission:p.mission,used:kv.get<number>(`meter:day:${date(now)}`)??0,pending:ids(kv).length,prices};
+  return {daily:Math.min(cap??p.daily,p.daily),mission:p.mission,used:kv.get<number>(`meter:day:${date(now)}`)??0,pending:ids(kv).length};
 }
 // All writes in this module run inside the owning ProjectDirectory transaction.
 export function hold(kv:KV,p:Policy,request:Request,now:number){
@@ -42,7 +41,10 @@ export function hold(kv:KV,p:Policy,request:Request,now:number){
   if(pending.length>=8||pending.some(id=>{
     const row=kv.get<Entry>(key(id));return !row||row.uncertain||now-row.at>=15*60000;
   }))return 'reconcile';
-  const reserve=Math.ceil(cost(r,r.maxInput,r.maxOutput)/p.microUSDPerCredit);
+  const estimate=request.estimate;
+  if(!estimate||estimate.output>r.maxOutput||estimate.input>r.maxInput)return 'blocked';
+  const reserve=Math.ceil(cost(r,estimate.input,estimate.output)/p.microUSDPerCredit);
+  if(reserve<=0||reserve>1000)return 'blocked';
   const runKey=`meter:run:${request.run}`,spent=kv.get<number>(runKey)??0;
   if(limits.used+reserve>limits.daily||spent+reserve>p.mission)return 'limit';
   debit(kv,request.step,reserve,request.model,now);
@@ -50,16 +52,16 @@ export function hold(kv:KV,p:Policy,request:Request,now:number){
   kv.put(runKey,spent+reserve);kv.put(`meter:day:${date(now)}`,limits.used+reserve);
   kv.put(pendingKey,[...pending,request.step]);return 'approved';
 }
-export function complete(kv:KV,input:z.infer<typeof finishRequest>,now:number){
+export function complete(kv:KV,input:z.infer<typeof finishRequest>,now:number,manual=false){
   const row=kv.get<Entry>(key(input.step));
   if(!row||row.project!==input.project||row.run!==input.run||row.model!==input.model)return false;
   if(row.state!=='pending')return true;
   const usage=input.outcome;
-  if(usage==='uncertain'||typeof usage==='object'&&(usage.input>row.rate.maxInput||usage.output>row.rate.maxOutput)){
+  if(usage==='uncertain'||typeof usage==='object'&&(usage.input>row.rate.maxInput||usage.output>row.rate.maxOutput||!manual&&cost(row.rate,usage.input,usage.output)>row.units*row.scale)){
     kv.put(key(row.id),{...row,uncertain:true});return false;
   }
   const amount=usage==='refused'?0:cost(row.rate,usage.input,usage.output);
-  const actual=Math.ceil(amount/row.scale);
+  const actual=Math.min(row.units,Math.ceil(amount/row.scale));
   settle(kv,row.id,actual>0,now,actual);
   kv.put(key(row.id),{...kv.get<Entry>(key(row.id)),...(typeof usage==='object'?usage:{}),cost:amount,uncertain:false});
   for(const counter of [`meter:day:${row.day}`,`meter:run:${row.run}`])kv.put(counter,(kv.get<number>(counter)??row.units)-row.units+actual);
@@ -73,5 +75,5 @@ export function pendingCharges(kv:KV){return ids(kv).map(id=>{
 export function reconcile(kv:KV,id:string,outcome:'refused'|z.infer<typeof measurement>,now:number){
   const row=kv.get<Entry>(key(id));
   if(!row||row.state!=='pending'||now-row.at<15*60000)return false;
-  return complete(kv,{project:row.project,run:row.run,step:id,model:row.model,outcome},now);
+  return complete(kv,{project:row.project,run:row.run,step:id,model:row.model,estimate:row.estimate,outcome},now,true);
 }

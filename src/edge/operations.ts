@@ -5,7 +5,7 @@ import {HttpError} from './http.ts';
 import {status,wallet} from './commerce.ts';
 
 type KV=DurableObjectStorage['kv'];
-export type OpsEnv=import('./domains.ts').DomainEnv & {HWS_METER_POLICY?:string;HWS_SUPPORT?:{list:(cursor:string)=>Promise<{id:string;email:string}[]>;send:(workspace:string,type:string,operator:boolean)=>Promise<boolean>}};
+export type OpsEnv=import('./domains.ts').DomainEnv & {HWS_METER_POLICY?:string;HWS_SUPPORT?:{resolveEditor:(context:string,project:string)=>Promise<string|null>;list:(cursor:string)=>Promise<{id:string;email:string}[]>;send:(workspace:string,type:string,operator:boolean)=>Promise<boolean>}};
 export const workspace=z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 export const eventSchema=z.strictObject({id:z.uuid(),project:z.uuid(),kind:z.enum(['ready','paused','failed','online','publication_failed','backup_failed','billing','email_failed']),reason:z.string().regex(/^[a-z_]{1,40}$/).optional()});
 type Event=z.infer<typeof eventSchema> & {at:number;resolved?:number};

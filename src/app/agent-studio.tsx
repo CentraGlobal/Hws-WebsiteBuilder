@@ -42,6 +42,7 @@ function progressText(site:Snapshot){
 const toolLabel = { pending: 'En attente', running: 'En cours', completed: 'Terminé', error: 'Échec' } as const;
 const reviewLabel={verified:'Revue effectuée par le modèle',fix:'Corrections identifiées',missing_input:'Informations à compléter',incomplete:'Revue incomplète · résultat non validé'};
 const pauseText={
+  count_unavailable:'Le service de vérification est indisponible. Réessayez dans quelques instants.',
   credits:'Crédits insuffisants pour la prochaine étape. Consultez Offre et crédits, puis réessayez.',
   limit:'Plafond de crédits atteint. Vérifiez votre consommation avant de reprendre.',
   billing:'Ce modèle ne peut pas être facturé pour le moment. Contactez HWS.',
@@ -112,6 +113,8 @@ export default function AgentStudio({ projectId, name, historical = false, previ
   const [starting,setStarting] = useState(false);
   const [submitted,setSubmitted] = useState(false);
   const [mobile,setMobile]=useState(false);
+  const [dismissed,setDismissed]=useState<number>();
+  const [savedHere,setSavedHere]=useState(false);
   const [previewKey,refreshPreview]=useState(0);
   const [retry,setRetry]=useState<{script:string;revision:number}>();
   const [tab, setTab] = useState<typeof tabs[number][0] | 'preview'>(previewFirst ? 'preview' : 'activity');
@@ -167,6 +170,11 @@ export default function AgentStudio({ projectId, name, historical = false, previ
           progress=status;delay=interval+Math.floor(Math.random()*300);
           if(next.retryAt)delay=Math.max(1200,Math.min(10000,next.retryAt-Date.now()+300));
         } else progress='';
+        if(next.activityId&&!controller.signal.aborted&&document.visibilityState==='visible'){
+          // Wake on a project event, then fetch a fresh authorized snapshot.
+          try{const notice=await api.changes(next.activityId,controller.signal);delay=notice.changed?100:500;}
+          catch{delay=1800;}
+        }
       } catch (error) { if (!controller.signal.aborted) {
         if ((historical || compact) && !loaded && error instanceof ApiError && error.status===404) {
           const status=await projectsApi.automation(controller.signal).catch(()=>null);
@@ -185,6 +193,10 @@ export default function AgentStudio({ projectId, name, historical = false, previ
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
   }, [api, refresh, visible, starting, historical, compact]);
+  useEffect(()=>{
+    if(savedHere&&snapshot?.repairable&&!active&&!dirty){setDismissed(undefined);setTab('preview');setSavedHere(false);}
+    if(savedHere&&active)setDismissed(undefined);
+  },[savedHere,snapshot?.repairable,active,dirty]);
 
   useEffect(()=>{
     const refreshTab=()=>{if(document.visibilityState==='visible'&&!busy){setStarting(false);setRefresh(n=>n+1);}};
@@ -211,7 +223,17 @@ export default function AgentStudio({ projectId, name, historical = false, previ
   const catalog=useMemo(()=>capabilities?agentCatalog(capabilities,true):undefined,[capabilities]);
   const modelReady=!capabilities?.catalogOnly&&!!catalog?.models.some(m=>m.id===chosen&&m.available);
   const retired=!!snapshot&&!!catalog&&chosen===snapshot.model&&!catalog.models.some(m=>m.id===chosen);
-  const canSend = agentReady && modelReady && (connected || starting) && !active && !busy && !locked && !dirty && !catalogError && !!prompt.trim();
+  const pending=snapshot?.followUp;
+  const canSend = agentReady && modelReady && (connected || starting) && !active && !pending && !busy && !locked && !dirty && !catalogError && !!prompt.trim();
+  const canDefer=capabilities?.collaboration&&active&&snapshot?.canDefer&&snapshot.runId&&snapshot.turn!==undefined&&!pending&&snapshot.agent!=='plan'&&!locked&&!dirty&&!syncError;
+  const deferredKey=useRef<{key:string;id:string}|undefined>(undefined);
+  function defer(){
+    if(!canDefer||!snapshot?.runId||snapshot.turn===undefined||!prompt.trim())return;
+    const runId=snapshot.runId,expectedTurn=snapshot.turn,key=JSON.stringify([runId,prompt]);
+    if(deferredKey.current?.key!==key)deferredKey.current={key,id:crypto.randomUUID()};
+    const requestId=deferredKey.current.id;
+    void execute(async()=>{await api.defer({requestId,runId,expectedTurn,prompt});editPrompt('');deferredKey.current=undefined;followLog.current=true;});
+  }
   function editPrompt(value: string) {
     setPrompt(value);
     try {sessionStorage.setItem(draftKey,value);} catch { /* keep in memory */ }
@@ -241,6 +263,12 @@ export default function AgentStudio({ projectId, name, historical = false, previ
       catch(error) {
         if(error instanceof ApiError&&error.status===409) {
           requestKey.current=undefined;setStarting(false);
+          if(capabilities?.collaboration&&expectedTurn!==undefined){
+            const live=await api.snapshot();
+            if(live.turn===expectedTurn+1&&live.runId&&live.canDefer&&!live.followUp&&live.model===chosen&&live.agent===agent&&agent!=='plan'){
+              await api.defer({requestId,runId:live.runId,expectedTurn:live.turn,prompt});editPrompt('');followLog.current=true;return;
+            }
+          }
           throw new Error('Cette conversation a évolué dans un autre onglet. Votre texte est conservé. Relisez les derniers messages avant de renvoyer.');
         }
         throw error;
@@ -255,7 +283,7 @@ export default function AgentStudio({ projectId, name, historical = false, previ
 
   const refreshConnection = () => { setStarting(false);setRefresh(value => value + 1); };
   const reloadPreview=()=>{refreshConnection();refreshPreview(n=>n+1);};
-  const frozen=locked||busy||active||!connected||agent==='plan'||snapshot?.agent==='plan';
+  const frozen=locked||busy||active||!!pending||!connected||agent==='plan'||snapshot?.agent==='plan';
   function sourcesUpdated() {
     refreshConnection();
     if(typeof BroadcastChannel!=='undefined') {
@@ -281,6 +309,7 @@ export default function AgentStudio({ projectId, name, historical = false, previ
     {dirty&&<p className="small muted">Enregistrez vos modifications dans Fichiers avant d’envoyer une nouvelle demande.</p>}
     {uploadStatus&&<p className="small" role="status">{uploadStatus}</p>}
     <textarea aria-label="Votre consigne" ref={promptInput} rows={2} maxLength={24000} value={prompt} disabled={busy || locked} onChange={event => editPrompt(event.target.value)} placeholder={agent==='plan'?'Que souhaitez-vous analyser ?':'Que souhaitez-vous modifier ?'} onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key==='Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }}/>
+    {canDefer&&prompt.trim()&&<><button className="button secondary" type="button" disabled={busy} onClick={defer}>Mettre en attente</button><p className="small muted">Après la mission, l’IA compare les consignes et applique la suite si elle est compatible. Cette analyse peut consommer des crédits.</p></>}
     <div className="agent-toolbar" data-agent={agent}>
     {snapshot&&agent!=='plan'&&snapshot.agent!=='plan'&&capabilities?.tools.some(t=>['upload_image','import_image'].includes(t.id)&&t.state!=='unavailable')&&<>
       <input hidden type="file" multiple accept="image/jpeg,image/png,image/webp" aria-label="Images du projet" ref={uploadInput} onChange={event=>{
@@ -357,10 +386,15 @@ export default function AgentStudio({ projectId, name, historical = false, previ
         <section className="agent-workbench-pane" aria-label="Activité de l’agent">
           {!!snapshot.steps.length&&<ol ref={log} onScroll={event=>{const el=event.currentTarget;followLog.current=el.scrollHeight-el.clientHeight-el.scrollTop<48;}} className="agent-workbench-log" aria-label="Historique de la session" tabIndex={0}>
             {((snapshot.conversationSize??0)>8||(snapshot.conversationSize??0)>snapshot.steps.filter(step=>step.type==='message').length)&&<li><button type="button" className="button quiet" onClick={()=>setHistoryOpen(true)}>Messages précédents</button></li>}
-            {snapshot.steps.filter(step=>compact||showTools||step.type==='message'||step.state==='running'||step===snapshot.steps.at(-1)).map(step => step.type === 'message' ? <li key={step.id} className="agent-message" data-speaker={step.speaker}><strong>{step.speaker === 'user' ? 'Vous' : 'Agent'}</strong><p>{step.text}</p></li>
+            {snapshot.steps.filter(step=>compact||showTools||step.type==='message'||step.state==='running'||step===snapshot.steps.at(-1)).map(step => step.type === 'message' ? <li key={step.id} className="agent-message" data-speaker={step.speaker}><strong>{step.speaker === 'user' ? capabilities?.collaboration?'Équipe':'Vous' : 'Agent'}</strong><p>{step.text}</p>
+              {step.speaker==='agent'&&step.creditsRemaining!==undefined&&<small className="muted" role="status">Crédits restants : {step.creditsRemaining.toLocaleString('fr-FR')}</small>}</li>
               : <li key={step.id} className="agent-tool-event"><Terminal size={16}/><strong>{step.tool}</strong><span>{toolLabel[step.state]}</span>{step.title && <p>{step.title}</p>}</li>)}
           </ol>}
-          {!retired&&(snapshot.state==='paused'||snapshot.canRetry)&&chosen===snapshot.model&&<section className="agent-pause" aria-label="Suite de la session">
+          {pending&&<section className="hws-follow" aria-label="Consigne suivante"><strong role="status">{pending.stage==='waiting'?'Demande en attente':pending.stage==='comparing'?'Comparaison des consignes…':'Confirmation nécessaire'}</strong><p>{pending.prompt}</p>
+            {pending.reason&&<p>{pending.reason}</p>}
+            {!locked&&pending.stage!=='comparing'&&<div>{pending.stage==='confirm'&&<button className="button primary" type="button" disabled={busy||!!syncError||dirty} onClick={()=>void execute(()=>api.follow({id:pending.id,revision:snapshot.revision!,action:'approve'}))}>Appliquer malgré le risque</button>}
+            <button className="button secondary" type="button" disabled={busy||!!syncError} onClick={()=>void execute(()=>api.follow({id:pending.id,revision:snapshot.revision!,action:'discard'}))}>Retirer la demande</button></div>}</section>}
+          {!pending&&!retired&&(snapshot.state==='paused'||snapshot.canRetry)&&chosen===snapshot.model&&<section className="agent-pause" aria-label="Suite de la session">
             <Info size={16} aria-hidden="true"/><p role="status">{snapshot.pauseReason?pauseText[snapshot.pauseReason]:snapshot.canRetry?'Le modèle n’a pas pu terminer la demande.':'La génération a été suspendue.'}</p>
             {canDeploy&&['limit','credits'].includes(snapshot.pauseReason??'')&&<a className="button secondary" href="/?vue=offre" target="_blank" rel="noopener noreferrer">Offre et crédits</a>}
             {['billing','reconcile'].includes(snapshot.pauseReason??'')&&<a className="button secondary" href="/assistance" target="_blank" rel="noopener noreferrer">Contacter HWS</a>}
@@ -386,8 +420,15 @@ export default function AgentStudio({ projectId, name, historical = false, previ
           {actionError&&<p role="alert">{actionError}</p>}
         </Dialog>}
         {tab==='hosting'&&<AgentReleases api={api} snapshot={snapshot} locked={locked||!!syncError||active||dirty||busy||publication.busy} publication={canDeploy&&!compact?publication:undefined}/>}
-        {tab === 'code' && (snapshot ? <FileExplorer api={api} online={!syncError} refresh={snapshot.revision??0} locked={frozen} onSaved={sourcesUpdated} onDirty={setDirty}/> : <p className="agent-workbench-empty muted">Les fichiers apparaîtront ici dès la première écriture de l’agent.</p>)}
+        {tab === 'code' && (snapshot ? <FileExplorer api={api} online={!syncError} refresh={snapshot.revision??0} locked={frozen} onSaved={()=>{setSavedHere(true);sourcesUpdated();}} onDirty={setDirty}/> : <p className="agent-workbench-empty muted">Les fichiers apparaîtront ici dès la première écriture de l’agent.</p>)}
         {(tab === 'preview' || tab==='activity' && !compact) && <section className="agent-workbench-pane builder-preview" aria-labelledby="agent-preview-title"><h2 id="agent-preview-title">Aperçu du projet</h2>
+          {snapshot?.repairable&&!active&&!locked&&!syncError&&dismissed!==snapshot.revision&&<aside className="hws-repair" role="alert">
+            <strong>La compilation a échoué</strong><p>Votre modification est enregistrée. L’IA peut analyser et corriger le brouillon. Des crédits peuvent être utilisés.</p>
+            <button type="button" className="button primary" disabled={frozen||dirty||!modelReady} onClick={()=>void execute(async()=>{
+              await api.repair({requestId:crypto.randomUUID(),revision:snapshot.revision!,expectedTurn:snapshot.turn!,model:chosen});setTab('activity');followLog.current=true;
+            })}>Corriger l’erreur</button>
+            <button type="button" className="button quiet" onClick={()=>{setDismissed(snapshot.revision);setTab('code');}}>Modifier moi-même</button>
+          </aside>}
           {snapshot?.preview && !syncError ? <><div className="builder-preview-toolbar"><div><button type="button" className="button quiet" aria-pressed={!mobile} onClick={()=>setMobile(false)}>Bureau</button><button type="button" className="button quiet" aria-pressed={mobile} onClick={()=>setMobile(true)}>Mobile</button><button type="button" className="icon-button" aria-label="Recharger l’aperçu" onClick={reloadPreview}><RefreshCw size={16}/></button></div><a className="button secondary" href={snapshot.preview} target="_blank" rel="noopener noreferrer">Ouvrir dans le navigateur <ArrowUpRight size={16}/></a></div>
             <PreviewFrame key={`${previewKey}:${snapshot.preview}`} src={snapshot.preview} mobile={mobile} reload={reloadPreview}/></>
             : <div className="agent-workbench-empty muted"><Eye size={24}/><strong>{syncError?'Aperçu indisponible':active&&snapshot?progressText(snapshot):'Votre aperçu apparaîtra ici'}</strong><p>{active?'Il s’affichera automatiquement, sans actualiser la page.':'Retrouvez les demandes et les réponses dans Activité.'}</p><button type="button" className="button secondary" onClick={()=>setTab('activity')}>Voir la discussion</button>{historical && <a className="button secondary" href={`/editor/${projectId}?mode=preview`} target="_blank" rel="noopener noreferrer">Voir le brouillon enregistré <ArrowUpRight size={16}/></a>}</div>}</section>}

@@ -7,6 +7,26 @@ const headers={origin,'content-type':'application/json'};
 const prompt='  Analyse https://example.org/ avec les outils du modèle.\nÉcris les fichiers dans la structure que tu choisis.  ';
 const input=(name:string)=>({kind:'automation',name,model:'fixture/native-stack',prompt,requestId:crypto.randomUUID()});
 
+test('Conversation : afficher uniquement le solde après chaque réponse, zéro compris',async({page})=>{
+  const project=await createTestProject(page.request,'Solde client','blank');
+  const model='openai/example';
+  await page.route(`**${project.api}/automation**`,route=>{
+    if(route.request().url().endsWith('/hosting'))return route.fulfill({json:{canPublish:false,generation:0,history:[]}});
+    if(route.request().url().endsWith('/capabilities'))return route.fulfill({json:{runtime:'Test',metered:true,canCreate:true,models:[{id:model,label:'Test',provider:'openai'}],tools:[]}});
+    return route.fulfill({json:{state:'idle',model,permissions:[],steps:[
+      {type:'message',id:'a',speaker:'agent',text:'Première réponse',creditsRemaining:42},
+      {type:'message',id:'b',speaker:'user',text:'Suite'},
+      {type:'message',id:'c',speaker:'agent',text:'Réponse finale',creditsRemaining:0},
+    ]}});
+  });
+  await page.goto(project.editor);await page.getByRole('button',{name:'Refuser l’optionnel'}).click();
+  const messages=page.locator('.agent-message');
+  await expect(messages.nth(0)).toContainText('Crédits restants : 42');
+  await expect(messages.nth(1)).not.toContainText('Crédits restants');
+  await expect(messages.nth(2)).toContainText('Crédits restants : 0');
+  await expect(page.getByText(/jetons|tokens|réservation maximale/i)).toHaveCount(0);
+});
+
 test('Versions : présenter une sauvegarde retardée sans la confondre avec la version courante',async({page})=>{
   const project=await createTestProject(page.request,'Copie privée','blank');
   const model='fixture/site';
@@ -198,6 +218,33 @@ test('pause après vérification : accès tactile à l’aperçu et préparation
     snapshot.revision=21;await page.reload();
     await expect(page.getByText('L’aperçu affiche la version précédente.')).toBeVisible();await expect(page.getByText(/Revue incomplète/)).toHaveCount(0);expect(posts).toBe(0);
   } finally {await context.close();}
+});
+
+test('Collaboration : suivre la première mission, différer une demande et confirmer un conflit sans double envoi',async({page})=>{
+  const project=await createTestProject(page.request,'Espace partagé','blank');
+  const model='fixture/native-stack',runId=crypto.randomUUID(),posts:string[]=[];
+  const prompt='Supprime le menu de la page Home';
+  const base={model,agent:'build',steps:[{type:'message',id:'a',speaker:'user',text:'Ajoute un menu sur la page Home'}],permissions:[],calls:1,revision:11,turn:7};
+  let id='',confirmed=false;
+  await page.route(`**${project.api}/automation**`,route=>{
+    const req=route.request(),path=new URL(req.url()).pathname;
+    if(path.endsWith('/capabilities'))return route.fulfill({json:{runtime:'Test',collaboration:true,agents:['build'],models:[{id:model,label:'Test',provider:'Test'}],canCreate:true,tools:[]}});
+    if(req.method()==='POST'){
+      const body=req.postDataJSON();posts.push(path.split('/').at(-1)!);
+      if(path.endsWith('/defer')){expect(body).toMatchObject({prompt,expectedTurn:7,runId});id=body.requestId;}
+      if(path.endsWith('/follow')){expect(body).toEqual({action:'approve',id,revision:12});confirmed=true;}
+      return route.fulfill({status:202,json:{accepted:true}});
+    }
+    return route.fulfill({json:confirmed?{...base,state:'idle',turn:8}:id?{...base,state:'paused',revision:12,followUp:{id,prompt,reason:'Cette action supprimerait le nouveau menu.',stage:'confirm'}}:{...base,state:'running',runId,canDefer:true,progress:{total:3,verified:1}}});
+  });
+  await page.goto(project.editor);await page.getByRole('button',{name:'Refuser l’optionnel'}).click();
+  await expect(page.getByText('Ajoute un menu sur la page Home')).toBeVisible();
+  await expect(page.getByText(/1 \/ 3 points vérifiés/)).toBeVisible();
+  await page.getByLabel('Votre consigne').fill(prompt);await expect(page.getByRole('button',{name:'Envoyer',exact:true})).toBeDisabled();
+  await page.getByRole('button',{name:'Mettre en attente'}).click();
+  await expect(page.getByText('Cette action supprimerait le nouveau menu.')).toBeVisible();expect(posts).toEqual(['defer']);
+  await page.getByRole('button',{name:'Appliquer malgré le risque'}).click();await expect(page.getByText('Confirmation nécessaire')).toHaveCount(0);
+  expect(posts).toEqual(['defer','follow']);
 });
 
 test('file partagée : état visible et arrêt ciblé sur mobile sans nouvel envoi',async({page})=>{
@@ -603,7 +650,7 @@ test('le profil de création est distinct du modèle et ne livre aucun guide dan
   await chooseOption(page,form.getByRole('combobox',{name:'Modèle IA',exact:true}),'Modèle de recette');
   await form.getByLabel('Prompt complet').fill('Projet de recette indépendant');
   await expect(form.getByLabel('Budget de génération')).toHaveCount(0);
-  await expect(form.getByText(/Aucun plafond HWS/)).toBeVisible();
+  await expect(form.getByText(/peut être facturée/)).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   const post=page.waitForRequest(r=>r.method()==='POST' && new URL(r.url()).pathname==='/api/projects');
   await form.getByRole('button',{name:'Démarrer l’agent'}).click();

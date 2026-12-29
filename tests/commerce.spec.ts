@@ -22,7 +22,7 @@ test('essai : 7 jours, un crédit d’accueil unique, date fixe et aucune public
 test('abonnement, expiration et ordre des événements : renouveler ne regonfle pas les crédits', () => {
   const kv = memory();
   expect(updateSubscription(kv, active, now)).toBe(true);
-  expect(status(kv, true, now)).toMatchObject({ status: 'active', limit: 3, canPublish: true });
+  expect(status(kv, true, now)).toMatchObject({ status: 'active', limit: 1, canPublish: true });
   debit(kv, 'msg', 8, 'Modèle de recette', now);
   settle(kv, 'msg', true, now);
   expect(updateSubscription(kv, { ...active, version: 2, until: now + 60 * day }, now)).toBe(true);

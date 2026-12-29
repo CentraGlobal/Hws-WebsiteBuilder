@@ -13,5 +13,6 @@ CREATE INDEX IF NOT EXISTS twoFactor_secret_idx ON twoFactor(secret);
 CREATE TABLE IF NOT EXISTS grants(id TEXT PRIMARY KEY,owner TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,email TEXT NOT NULL,member TEXT REFERENCES user(id) ON DELETE CASCADE,role TEXT NOT NULL CHECK(role IN ('viewer','editor')),project TEXT,expires INTEGER NOT NULL,UNIQUE(owner,email));
 CREATE INDEX IF NOT EXISTS invited ON grants(email);
 CREATE TABLE IF NOT EXISTS selections(session TEXT PRIMARY KEY REFERENCES session(id) ON DELETE CASCADE,context TEXT NOT NULL,active TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS context_idx ON selections(context);
 CREATE TABLE IF NOT EXISTS access_events(event TEXT NOT NULL,actor TEXT NOT NULL,target TEXT,at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS accepted_terms(userId TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,version TEXT NOT NULL,acceptedAt INTEGER NOT NULL,PRIMARY KEY(userId,version));

@@ -10,6 +10,9 @@ export class PilotAgent extends StudioAgent {
   }
 }
 export class PilotProject extends TestProject {
+  async prepareMetered(step,phase,signal){
+    return {estimate:{input:1050,output:phase==='compare'?512:1000},invoke:()=>this.infer(step,signal)};
+  }
   allowed(s){return CloudProject.prototype.allowed.call(this,s);}
   alarm(){return CloudProject.prototype.alarm.call(this);}
   async infer(data,signal){

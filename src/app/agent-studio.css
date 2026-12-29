@@ -100,6 +100,12 @@
 .builder-preview .agent-workbench-empty{flex:1;background:var(--studio-canvas);border-radius:10px;justify-items:center}
 .builder-preview .agent-workbench-empty p{max-width:42ch;line-height:1.6}
 .builder-preview .agent-workbench-empty svg{color:var(--studio-muted)}
+.builder-preview{position:relative}
+.hws-follow,.hws-repair{background:var(--studio-surface);color:var(--studio-text);border:1px solid var(--studio-divider);border-radius:12px;padding:14px;font-size:.9rem;line-height:1.45;overflow-wrap:anywhere}
+.hws-follow{max-height:33dvh;overflow:auto;margin:8px 0;flex:none}
+.hws-follow p,.hws-repair p{margin:6px 0 10px;white-space:pre-wrap}
+.hws-repair{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);z-index:2;width:min(410px,calc(100% - 18px));box-shadow:0 6px 30px #18133228}
+.hws-repair button,.hws-follow button{min-height:44px;white-space:normal}
 .agent-workbench .builder-output h2{font-size:1rem;margin-bottom:16px}
 .agent-workbench .agent-directory button{white-space:normal;text-align:start;max-width:100%;overflow-wrap:anywhere}
 .agent-terminal .builder-layout:not([data-tab=activity])>.builder-conversation,.agent-terminal .builder-layout[data-tab=activity]>.builder-output{display:none}

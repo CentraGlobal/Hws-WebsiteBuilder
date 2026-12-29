@@ -6,8 +6,6 @@ import { Dialog } from './components';
 import './commerce.css';
 
 const format = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium' });
-const source = { trial: 'Essai', hosting: 'Crédits de bienvenue', topup: 'Recharge',adjustment:'Ajustement HWS' };
-const states = { pending: 'En attente', spent: 'Débit confirmé', returned: 'Rendus' };
 
 export function OfferView({ access, reload }: { access?: CommerceSummary; reload: () => Promise<void> }) {
   const [buy, setBuy] = useState<Charge | 'portal' | null>(null);
@@ -50,20 +48,14 @@ export function OfferView({ access, reload }: { access?: CommerceSummary; reload
       <h2>Offres d’hébergement</h2>
       <p className="muted small">L’essai dure {trial.days} jours, avec {trial.projects} site et {trial.credits} crédits. Un hébergement actif est nécessaire pour publier.</p>
       <div className="commerce-offers">{offerIds.map(id => <article key={id}><h3>{offers[id].label}</h3><p className="muted small">{offers[id].description}</p>
-        <ul><li>{offers[id].projects} sites</li><li>{offers[id].welcomeCredits} crédits de bienvenue, une fois</li></ul>
+        <ul><li>1 site</li><li>{offers[id].welcomeCredits} crédits de bienvenue, une fois</li></ul>
         {access.enabled.includes(id) && <button className="button secondary" type="button" onClick={() => open(id)}>Voir le prix et choisir <ArrowUpRight size={16}/><span className="sr-only"> {offers[id].label}</span></button>}
       </article>)}</div>
       {!access.enabled.length && !access.hasPortal && <p className="muted small">La facturation en ligne n’est pas ouverte pour cet espace.</p>}
     </section>
     <section className="commerce-panel" aria-label="Crédits et consommation">
       <div className="commerce-group"><h2><Wallet size={18}/> Crédits et consommation</h2>{access.enabled.includes('credits') && <button className="button secondary" type="button" onClick={() => open('credits')}>Recharger {topup.credits} crédits</button>}</div>
-      {access.budget&&<p>Depuis minuit UTC : {access.budget.used} / {access.budget.daily} crédits, réservations incluses. Plafond par mission : {access.budget.mission}. {access.budget.pending} opération(s) en attente.</p>}
-      {access.budget&&<details><summary>Tarifs des modèles en crédits</summary><p className="muted small">Une mission peut nécessiter plusieurs appels. Chaque appel réserve le maximum indiqué, puis le débit est arrondi au crédit supérieur. Une consommation incertaine reste en attente de vérification.</p>
-        <ul className="commerce-ledger">{access.budget.prices.map(p=><li key={p.model}><span>{p.model}<br/>{p.inputPerThousand} en entrée · {p.outputPerThousand} en sortie pour 1 000 jetons</span><b>Réservation : {p.reserve}</b></li>)}</ul></details>}
-      <p className="muted small">Le coût de la demande dépend du modèle choisi. Les recharges expirent après {topup.days} jours.</p>
-      {!!access.packs.length && <ul className="commerce-ledger">{access.packs.map((pack, i) => <li key={`${pack.kind}-${i}`}><span>{source[pack.kind]} · {pack.expiresAt ? `jusqu’au ${format.format(pack.expiresAt)}` : 'sans date de péremption'}</span><b>{pack.balance} crédits</b></li>)}</ul>}
-      {!!access.usage.length && <ul className="commerce-ledger">{access.usage.map(item => <li key={item.id}><span>{item.model} · {format.format(item.at)}{item.input!==undefined&&<small> · {item.input} jetons reçus / {item.output} produits</small>}</span><b>{item.units} · {states[item.state]}</b></li>)}</ul>}
-      {!access.usage.length && <p className="muted small">Aucune consommation enregistrée.</p>}
+      <p className="muted small">Les recharges expirent après {topup.days} jours.</p>
     </section>
     {buy && <Dialog title={buy === 'portal' ? 'Gérer la facturation' : buy === 'credits' ? 'Recharger des crédits' : `Choisir ${offers[buy].label}`} close={() => { if (!waiting) setBuy(null); }}>
       <p className="muted">{buy === 'portal' ? 'Le portail Stripe permet de gérer le renouvellement, vos moyens de paiement et vos factures.' : 'Le montant, la devise et la périodicité seront affichés sur Stripe avant votre confirmation. Rien n’est débité dans le Studio.'}</p>

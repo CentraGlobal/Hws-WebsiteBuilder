@@ -29,7 +29,7 @@ const result=schema.safeParse(dry?{
   HWS_TERMS_URL:'https://legal.example.net/terms',HWS_PRIVACY_URL:'https://legal.example.net/privacy',HWS_SUPPORT_EMAIL:'support@example.net',HWS_TERMS_VERSION:'dry-run',
   HWS_ACCOUNTS:'1',HWS_REPO_SYNC:'1',HWS_ACCOUNT_DB_ID:'00000000-0000-4000-8000-000000000002',
   HWS_OPS_HOST:'ops.example.net',HWS_OPS_AUD:'a'.repeat(64),HWS_OPERATORS:'admin@example.net',HWS_MAIL_FROM:'service@example.net',HWS_ALERT_EMAIL:'alert@example.net',
-  HWS_METER_POLICY:JSON.stringify({daily:200,mission:50,microUSDPerCredit:1000,rates:{'fixture/example':{input:100,output:200,maxInput:128000,maxOutput:8192}}}),
+  HWS_METER_POLICY:JSON.stringify({daily:200,mission:50,microUSDPerCredit:1000,rates:{'openai/example':{input:100,output:200,maxInput:128000,maxOutput:8192}}}),
   STRIPE_PRICES:JSON.stringify({essential:'price_one',studio:'price_two',agency:'price_three',credits:'price_four'}),
   HWS_CF_ACCOUNT:'0cc2146a799721aa121edfcc4aa6cd1e',HWS_CONVERSATIONS_DB_ID:'00000000-0000-4000-8000-000000000001',
   HWS_STUDIO_HOST:'studio.example.net',HWS_PUBLIC_HOST:'public.example.net',HWS_PREVIEW_HOST:'preview.example.net',
@@ -89,12 +89,13 @@ const vault={...base,name:'hws-site-builder-vault',main:'../runner/cloudflare/va
 auth.vars.HWS_TERMS_VERSION=e.HWS_TERMS_VERSION;
 const kit=temporaryConfigs({},{dry:true}).agent;
 const {rates}=parsePolicy(e.HWS_METER_POLICY);
+if(Object.keys(rates).some(id=>!/^(openai|anthropic)\/[a-z0-9][a-z0-9_.:+-]{0,199}$/.test(id)))throw Error('Fournisseur non pris en charge.');
 const agent={...base,name:e.HWS_AGENT_SERVICE,main:kit.main,ai:kit.ai,browser:kit.browser,durable_objects:kit.durable_objects,migrations:kit.migrations,
   containers:[{...kit.containers[0],name:'hws-site-builder-build-production'}],
   r2_buckets:[{binding:'PRIVATE_FILES',bucket_name:'hws-site-builder-private'}],
   services:[{binding:'STUDIO_ACCESS',service:config.name,entrypoint:'AgentAccess'},{binding:'BACKUP_WRITER',service:vault.name,entrypoint:'BackupWriter'}],
   vars:{AI_MODE:'workers-ai',AI_GATEWAY_ID:'hws-site-builder-production',KIT_PACKAGES:kit.vars.KIT_PACKAGES,HWS_METERED:'1',HWS_REPO_SYNC:'1',
-    PREVIEW_ORIGIN:config.vars.HWS_AGENT_PREVIEW_ORIGINS,HWS_CHAT_SCHEMAS:kit.vars.HWS_CHAT_SCHEMAS,HWS_EXTERNAL_MODELS:Object.keys(rates).filter(m=>!m.startsWith('@cf/')),
+    PREVIEW_ORIGIN:config.vars.HWS_AGENT_PREVIEW_ORIGINS,HWS_EXTERNAL_MODELS:Object.keys(rates),
     HWS_MODEL_LIMITS:Object.fromEntries(Object.entries(rates).map(([id,{maxInput,maxOutput}])=>[id,{maxInput,maxOutput}])),
     ...(e.HWS_PROFILE_VERSION?{HWS_PROFILE_VERSION:e.HWS_PROFILE_VERSION}:{}),...(e.HWS_DEMO_PROJECT?{HWS_DEMO_PROJECT:e.HWS_DEMO_PROJECT}:{})}};
 const preview={...base,name:'hws-site-builder-preview-production',main:'../runner/cloudflare/preview.mjs',routes:[{pattern:e.HWS_PREVIEW_HOST,custom_domain:true}],

@@ -11,13 +11,20 @@ import {operate} from './cloudflare/operations.mjs';
 import {generateKeyPair,SignJWT} from 'jose';
 
 const now=1800000000000,model='fixture/test';
+test('Réservation fournisseur : refus sans mesure et régularisation sur consommation effective',async()=>{
+  const {kv,request}=fixture();
+  assert.equal(hold(kv,policy,{...request,estimate:undefined},now),'blocked');
+  assert.equal(hold(kv,policy,{...request,estimate:{input:200,output:512}},now),'approved');
+  assert.equal(wallet(kv,now).credits,248);
+  assert.ok(complete(kv,{...request,outcome:{input:100,output:100}},now));assert.equal(wallet(kv,now).credits,249);
+});
 const policy=parsePolicy(JSON.stringify({daily:50,mission:30,microUSDPerCredit:1000,rates:{[model]:{input:1000,output:2000,maxInput:8000,maxOutput:1000}}}));
 function fixture(){
   const data=new Map(),kv={get:k=>structuredClone(data.get(k)),put:(k,v)=>data.set(k,structuredClone(v)),delete:k=>data.delete(k)};
-  const request={project:randomUUID(),run:randomUUID(),step:randomUUID(),model};
+  const request={project:randomUUID(),run:randomUUID(),step:randomUUID(),model,estimate:{input:8000,output:1000}};
   const s={scope:'a'.repeat(64),id:request.project,model,runId:request.run,queueStep:request.step};
   status(kv,true,now);
-  const rpc={reserveStep:async r=>hold(kv,policy,r,now),finishStep:async r=>complete(kv,r,now)};
+  const rpc={reserveStep:async r=>hold(kv,policy,r,now),finishStep:async r=>({ok:complete(kv,r,now),credits:wallet(kv,now).credits})};
   return {kv,request,s,rpc};
 }
 test('Essai → abonnement → recharge → réservation → décompte mesuré → remboursement et impayé',()=>{
@@ -36,7 +43,8 @@ test('Essai → abonnement → recharge → réservation → décompte mesuré �
 test('Plafonds indépendants, refus hors catalogue et aucun renvoi après perte de reçu',async()=>{
   const {s,kv,rpc,request}=fixture();let calls=0,receipts=0;
   const service={...rpc,finishStep:async r=>{const answer=await rpc.finishStep(r);if(!receipts++)throw Error();return answer;}};
-  await measuredStep(service,s,new AbortController().signal,async()=>{calls++;return {usage:{input:1000,output:500}};});
+  await measuredStep(service,s,new AbortController().signal,async()=>{calls++;return {usage:{input:1000,output:500}};},request.estimate);
+  assert.equal(s.creditsRemaining,248);
   assert.equal(calls,1);assert.equal(receipts,2);assert.equal(wallet(kv,now).credits,248);
   const next=()=>({...request,step:randomUUID()});
   assert.equal(hold(kv,policy,{...next(),model:'unknown/model'},now),'blocked');
@@ -47,9 +55,9 @@ test('Plafonds indépendants, refus hors catalogue et aucun renvoi après perte 
 });
 test('Refus explicite remboursé, consommation incertaine bloquée jusqu’à vérification',async()=>{
   const {s,kv,rpc,request}=fixture(),signal=new AbortController().signal;
-  await assert.rejects(measuredStep(rpc,s,signal,async()=>{throw Object.assign(Error(),{status:429});}));
+  await assert.rejects(measuredStep(rpc,s,signal,async()=>{throw Object.assign(Error(),{status:429});},request.estimate));
   assert.equal(wallet(kv,now).credits,250);
-  s.queueStep=randomUUID();await assert.rejects(measuredStep(rpc,s,signal,async()=>({content:'sans compteur'})),{reason:'reconcile'});
+  s.queueStep=randomUUID();await assert.rejects(measuredStep(rpc,s,signal,async()=>({content:'sans compteur'}),request.estimate),{reason:'reconcile'});
   assert.equal(hold(kv,policy,{...request,step:randomUUID()},now),'reconcile');
   assert.equal(reconcile(kv,s.queueStep,'refused',now),false);assert.equal(reconcile(kv,s.queueStep,'refused',now+900000),true);
   assert.equal(wallet(kv,now).credits,250);

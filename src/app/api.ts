@@ -93,6 +93,7 @@ export function automationApi(id: string) {
   const root = `projects/${id}/automation`;
   return {
     snapshot: (signal?: AbortSignal) => call<AutomationSnapshot & { name: string }>(root, { signal }),
+    changes:(since:string,signal:AbortSignal)=>call<{changed:boolean}>(`${root}/changes?since=${encodeURIComponent(since)}`,{signal,cache:'no-store'}),
     hosting: (signal?: AbortSignal) => call<HostingStatus>(`${root}/hosting`,{signal}),
     domain:(input?:import('../site/domains').DomainAction)=>call<import('../site/domains').Domain|null>(`${root}/domain`,input?payload('POST',input):{cache:'no-store'}),
     proof:(rid:string,width:390|1440)=>`/api/${root}/proofs/${rid}/${width}`,
@@ -103,6 +104,9 @@ export function automationApi(id: string) {
     image:(path:string)=>`/api/${root}/image?${new URLSearchParams({path})}`,
     uploadImage:(path:string,file:File)=>call<{accepted:true}>(`${root}/image?${new URLSearchParams({path})}`,{method:'POST',body:file}),
     send: (input: AutomationPrompt) => call<{ accepted: true }>(`${root}/prompts`, payload('POST', input)),
+    defer:(input:{requestId:string;runId:string;expectedTurn:number;prompt:string})=>call(`${root}/defer`,payload('POST',input)),
+    follow:(input:{id:string;revision:number;action:'approve'|'discard'})=>call(`${root}/follow`,payload('POST',input)),
+    repair:(input:{requestId:string;expectedTurn:number;revision:number;model:string})=>call(`${root}/repair`,payload('POST',input)),
     retry:(input:{requestId:string;expectedTurn:number;revision:number})=>call<{accepted:true}>(`${root}/retry`,payload('POST',input)),
     start: (input: AutomationPrompt) => call<{ accepted: true }>(`${root}/start`, payload('POST',input)),
     conversation:(before?:number,signal?:AbortSignal)=>call<ConversationPage>(`${root}/conversation${before?`?before=${before}`:''}`,{signal}),

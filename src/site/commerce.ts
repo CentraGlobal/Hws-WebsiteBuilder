@@ -1,7 +1,7 @@
 export const offers = {
-  essential: { label: 'Essentiel', projects: 3, welcomeCredits: 250, description: 'Pour lancer et gérer vos premiers sites.' },
-  studio: { label: 'Studio', projects: 12, welcomeCredits: 500, description: 'Pour gérer un portefeuille de sites.' },
-  agency: { label: 'Agence', projects: 24, welcomeCredits: 1000, description: 'Pour gérer plusieurs projets clients.' },
+  essential: { label: 'Essentiel', projects: 1, welcomeCredits: 250, description: 'Pour lancer votre site.' },
+  studio: { label: 'Studio', projects: 1, welcomeCredits: 500, description: 'Pour enrichir votre site avec l’IA.' },
+  agency: { label: 'Agence', projects: 1, welcomeCredits: 1000, description: 'Pour les modifications fréquentes de votre site.' },
 } as const;
 export const offerIds = ['essential', 'studio', 'agency'] as const;
 export type Offer = typeof offerIds[number];
@@ -20,11 +20,8 @@ export type CommerceSummary = {
   canEdit: boolean;
   canPublish: boolean;
   credits: number | null;
-  packs: { kind: CreditSource; balance: number; expiresAt: number | null }[];
-  usage: UsageItem[];
   enabled: Charge[];
   canManage: boolean;
   hasPortal: boolean;
   suspended?:boolean;
-  budget?:{daily:number;mission:number;used:number;pending:number;prices:{model:string;reserve:number;inputPerThousand:number;outputPerThousand:number}[]};
 };

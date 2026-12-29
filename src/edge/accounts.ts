@@ -88,6 +88,8 @@ export function authorizedRequest(request:Request,user:Principal,accounts:boolea
     if(path.startsWith('/api/projects/')&&path.split('/')[3]!==user.projectId)throw new HttpError(404,'Projet introuvable.');
   }
   const trusted=new Request(request);
+  if(user.role!=='owner'&&edit&&path==='/api/projects')throw new HttpError(403,'Seul le propriétaire crée le site.');
+  trusted.headers.set('X-HWS-Trusted-Context',user.contextId??'');
   trusted.headers.delete('Cookie');trusted.headers.delete('Authorization');
   for(const name of [...trusted.headers.keys()])if(name.toLowerCase().startsWith('cf-access-'))trusted.headers.delete(name);
   trusted.headers.set('X-HWS-Trusted-Workspace',user.workspaceId);

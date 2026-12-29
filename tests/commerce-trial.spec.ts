@@ -43,7 +43,7 @@ test('le chat de recette débite une seule fois et affiche le solde partagé', a
   await expect(page.getByRole('region', { name: 'Historique de conversation' }).getByText('Bonjour', { exact: true }).filter({ visible: true })).toBeVisible();
   const after = await (await page.request.get('/api/commerce')).json();
   expect(after.credits).toBe(249);
-  expect(after.usage[0]).toMatchObject({ units: 1, state: 'spent' });
+  expect(after.usage).toBeUndefined();
   const t = (await (await page.request.get(`${project.api}/assistant/threads`)).json()).threads[0].id;
   const turn = (await (await page.request.get(`${project.api}/assistant/threads/${t}`)).json()).turns[0];
   const { id, revision, page: pageId, section, lang, field, model, tone, prompt, range } = turn;

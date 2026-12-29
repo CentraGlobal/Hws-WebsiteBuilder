@@ -1,128 +1,74 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {nativeCatalog,nativeStep} from './ai.ts';
+import {nativeCatalog,nativeStep,prepareStep} from './ai.ts';
 import {requestStep} from '../chat-transport.ts';
+import {measuredStep} from './metering.mjs';
 
-const model='@cf/moonshotai/kimi-k2.6';
-const row={name:model,source:1,task:{name:'Text Generation'},properties:[
-  {property_id:'function_calling',value:'true'},{property_id:'context_window',value:'262144'},
-]};
-const input={model,stream:true,messages:[{role:'user',content:'Bonjour'}],tools:[{type:'function',function:{name:'list_files'}}]};
-const envFor=run=>({AI_MODE:'workers-ai',AI_GATEWAY_ID:'hws-site-builder-staging',HWS_CHAT_SCHEMAS:[model],AI:{models:async()=>[row],run}});
-const step=(env,data=input)=>requestStep(signal=>nativeStep(env,data,signal),new AbortController().signal);
-const listed=(model_id,format='chat-completions')=>({model_id,modality:'text-generation',request_formats:[format]});
+const refs=['openai/example','anthropic/example'];
+const row=id=>({model_id:id,modality:'text-generation',context_length:128000,request_formats:['chat-completions',id.startsWith('openai/')?'responses':'anthropic-messages']});
 const page=(result,n=1,total=result.length)=>Response.json({success:true,result,result_info:{page:n,per_page:100,total_count:total}});
-test.beforeEach(t=>{t.mock.method(globalThis,'fetch',async()=>page([]));});
-
-test('Workers AI : lecture du catalogue sans dépense, refus des modèles absents et des destinations imprévues',async()=>{
-  let runs=0;
-  const env=envFor(()=>{runs++;});
-  env.AI_MODE='workers-ai-catalog';
-  env.AI.models=async()=>[row,{...row,name:'@cf/openai/gpt-oss-120b'},
-    {...row,name:'@cf/test/unsupported',properties:[]},{...row,name:'dynamic/route'}];
-  const {models}=await nativeCatalog(env);
-  assert.deepEqual(models.filter(m=>!m.unavailableReason).map(m=>m.id),[model]);assert.equal(models[0].contextTokens,262144);
-  assert.equal(models.length,3);
-  await assert.rejects(step(env),{status:403});
-  env.AI_MODE='workers-ai';
-  await assert.rejects(step(env,{...input,model:'@cf/test/unsupported'}),{status:422});
-  await assert.rejects(step(env,{...input,captures:[{}]}),{reason:'vision_unavailable'});
-  await assert.rejects(step({...env,AI_GATEWAY_ID:'other'}),{status:403});
-  assert.equal(runs,0);
-});
-
-test('Catalogue dynamique paginé, dédoublonné, sans identifiants ni requête de génération',async()=>{
-  const env=envFor(()=>assert.fail());env.AI_MODE='workers-ai-catalog';
-  env.AI.models=async()=>[row,{...row,name:'@cf/test/new-model',properties:[...row.properties,{property_id:'request_format',value:'chat-completions'}]}];
-  const pages=[[listed('openai/new'),listed('dynamic/private'),listed(model)],[{...listed('media/image'),modality:'image'},{...listed('test/unsupported'),metadata:{Tools:'No'}}]];
-  const urls=[];
-  const {models,catalogStatus}=await nativeCatalog(env,async(url,options)=>{
-    urls.push(url);assert.equal(options.redirect,'error');assert.equal(options.headers,undefined);assert.equal(options.body,undefined);
-    return page(pages[urls.length-1],urls.length,5);
+const signal=new AbortController().signal;
+const data=model=>({model,stream:false,messages:[{role:'system',content:'Test'},{role:'user',content:'Bonjour'}],tools:[{type:'function',function:{name:'list_files',description:'List',parameters:{type:'object',properties:{}}}}]});
+function envFor(run){return {AI_MODE:'workers-ai',HWS_METERED:'1',AI_GATEWAY_ID:'hws-site-builder-production',HWS_EXTERNAL_MODELS:refs,
+  HWS_MODEL_LIMITS:Object.fromEntries(refs.map(id=>[id,{maxInput:128000,maxOutput:8192}])),AI:{gateway:id=>{assert.equal(id,'hws-site-builder-production');return {run};},run:()=>assert.fail('Unapproved fallback')}};}
+test('Catalogue : uniquement OpenAI Responses et Anthropic Messages, même après pagination',async()=>{
+  let visits=0;const env=envFor(()=>assert.fail());
+  const result=await nativeCatalog(env,async(url,opts)=>{
+    assert.equal(opts.redirect,'error');assert.equal(opts.headers,undefined);assert.equal(opts.body,undefined);
+    return ++visits===1?page([row('google/example'),row(refs[0]),row('openrouter/example')],1,6):page([row(refs[1]),row('@cf/test/chat'),row('dynamic/private')],2,6);
   });
-  assert.equal(catalogStatus,'complete');assert.equal(urls.length,2);
-  assert.equal(models.length,5);
-  assert.deepEqual(models.filter(m=>!m.unavailableReason).map(m=>m.id),[model,'@cf/test/new-model','openai/new']);
-  await assert.rejects(step(env,{...input,model:'openai/new'}),{status:403});
-  env.AI_MODE='workers-ai';
-  await assert.rejects(step(env,{...input,model:'openai/new'}),{status:422});
+  assert.equal(visits,2);assert.deepEqual(result.models.map(m=>m.id),[refs[1],refs[0]]);
+  for(const id of ['google/example','openrouter/example','openai/other','@cf/openai/gpt-oss'])await assert.rejects(prepareStep(env,data(id),'write',signal),{reason:'access_denied'});
+  assert.equal((await nativeStep(env,data(refs[0]),signal)).status,403);
 });
-
-test('Panne transitoire : retrouver le modèle autorisé sans lancer d’inférence ni autoriser un autre fournisseur',async()=>{
-  const env=envFor(()=>assert.fail('Unexpected inference'));
-  env.HWS_EXTERNAL_MODELS=['openai/gpt-6.2-sol'];
-  let attempts=0;
-  const data=await nativeCatalog(env,async()=>++attempts===1?new Response(null,{status:503}):page([listed('openai/gpt-6.2-sol'),listed('other/test')]));
-  assert.equal(attempts,2);assert.equal(data.catalogStatus,'complete');
-  assert.equal(data.models.find(m=>m.id==='openai/gpt-6.2-sol').unavailableReason,undefined);
-  assert.ok(data.models.find(m=>m.id==='other/test').unavailableReason);
+test('Catalogue : reprise de découverte sans inférence ni fournisseur de substitution',async()=>{
+  const env=envFor(()=>assert.fail());let tries=0;
+  const result=await nativeCatalog(env,async()=>++tries===1?new Response(null,{status:503}):page([row(refs[0])]));
+  assert.equal(tries,2);assert.equal(result.models.length,1);
+  await assert.rejects(nativeCatalog(env,async()=>page([row(refs[0]),row(refs[0])])));
+  await assert.rejects(prepareStep({...env,AI_GATEWAY_ID:'invalid'},data(refs[0]),'write',signal));
 });
-
-test('Une panne laisse les modèles natifs consultables et la vérification suivante détecte le retour du service',async()=>{
-  const env=envFor(()=>assert.fail('Unexpected inference'));
-  let attempts=0;
-  const data=await nativeCatalog(env,async()=>{attempts++;return new Response(null,{status:503});});
-  assert.equal(attempts,2);
-  assert.equal(data.catalogStatus,'hosted-only');assert.deepEqual(data.models.map(m=>m.id),[model]);
-  const restored=await nativeCatalog(env,async()=>page([listed('openai/gpt-6.2-sol')]));
-  assert.equal(restored.catalogStatus,'complete');
-  assert.ok(restored.models.some(m=>m.id==='openai/gpt-6.2-sol'));
-  assert.deepEqual(await nativeCatalog(env,async()=>assert.fail('Complete cache ignored')),restored);
-});
-
-for(const [ref,format] of [['openai/new','responses'],['anthropic/new','anthropic-messages'],['google/new','chat-completions']]){
-  test(`AI Gateway simulé : ${format}, aller-retour outil et refus des réponses partielles`,async()=>{
-    const fn={name:'list_files',description:'List',parameters:{type:'object',properties:{}}};
-    const tool={id:'a1',type:'function',function:{name:fn.name,arguments:'{}'}};
-    const args={...input,model:ref,tools:[{type:'function',function:fn}],messages:[{role:'system',content:'system'},...input.messages]};
-    let runs=0;
-    const env=envFor(async(id,body,options)=>{
-      assert.equal(id,ref);assert.equal(options.gateway.collectLog,false);assert.equal(options.gateway.retries.maxAttempts,1);
-      runs++;
-      if(runs===2)assert.match(JSON.stringify(body),/a1.*result-ok/);
-      if(format==='responses')return Response.json({status:runs===1?'completed':'incomplete',output:[{type:'function_call',call_id:'a1',...tool.function}]});
-      if(format==='anthropic-messages')return Response.json({role:'assistant',stop_reason:runs===1?'tool_use':'max_tokens',content:[{type:'tool_use',id:'a1',name:fn.name,input:{}}]});
-      return Response.json({choices:[{finish_reason:runs===1?'tool_calls':'length',message:{content:null,tool_calls:[tool]}}]});
+for(const model of refs){
+  const openai=model.startsWith('openai/'),prefix=openai?'v1/responses':'v1/messages',count=openai?prefix+'/input_tokens':prefix+'/count_tokens';
+  test(`${model} : même contexte, comptage officiel avant réservation, solde après réponse`,async()=>{
+    const events=[];let counted;
+    const env=envFor(async({provider,endpoint,query,headers},options)=>{
+      assert.equal(options.gateway.collectLog,false);assert.equal(options.gateway.retries.maxAttempts,1);assert.ok(options.signal);
+      assert.equal(provider,model.split('/')[0]);assert.equal(query.model,'example');
+      if(!openai)assert.equal(headers['anthropic-version'],'2023-06-01');
+      events.push(endpoint);
+      if(endpoint===count){counted=structuredClone(query);return Response.json({object:'response.input_tokens',input_tokens:1000});}
+      const {max_tokens,max_output_tokens,store,stream,...common}=query;
+      assert.deepEqual(common,counted);assert.equal(max_tokens??max_output_tokens,2048);
+      return Response.json(openai?{status:'completed',output:[{type:'message',role:'assistant',content:[{type:'output_text',text:'OK'}]}],usage:{input_tokens:1000,output_tokens:200,output_tokens_details:{reasoning_tokens:30},input_tokens_details:{cached_tokens:200}}}:
+        {role:'assistant',stop_reason:'end_turn',content:[{type:'text',text:'OK'}],usage:{input_tokens:800,cache_creation_input_tokens:50,cache_read_input_tokens:150,output_tokens:200}});
     });
-    env.HWS_EXTERNAL_MODELS=[ref];
-    await nativeCatalog(env,async()=>page([listed(ref,format)]));
-    const answer=await step(env,args);
-    assert.deepEqual(answer.tool_calls,[tool]);
-    args.messages.push({role:'assistant',...answer},{role:'tool',tool_call_id:'a1',content:'result-ok'});
-    await assert.rejects(step(env,args));assert.equal(runs,2);
+    await nativeCatalog(env,async()=>page([row(model)]));
+    const {generate,estimate}=await prepareStep(env,data(model),'planning',signal);
+    assert.deepEqual(estimate,{input:1050,output:2048});
+    const service={reserveStep:async()=>{events.push('reserve');return 'approved';},finishStep:async({outcome})=>{events.push('settle');assert.deepEqual(outcome,{input:1000,output:200});return {ok:true,credits:0};}};
+    const state={model};const message=await measuredStep(service,state,signal,()=>requestStep(generate,signal),estimate);
+    assert.deepEqual(events,[count,'reserve',prefix,'settle']);assert.equal(state.creditsRemaining,0);assert.equal(message.content,'OK');assert.equal(message.usage,undefined);
+  });
+  test(`${model} : comptage invalide ou indisponible, aucune génération`,async()=>{
+    const paths=[];
+    for(const result of [new Response(null,{status:429}),Response.json({input_tokens:-1}),Response.json({object:'response.input_tokens',input_tokens:999999})]){
+      const env=envFor(async({endpoint})=>{paths.push(endpoint);return result;});
+      await nativeCatalog(env,async()=>page([row(model)]));await assert.rejects(prepareStep(env,data(model),'write',signal));
+    }
+    assert.deepEqual(paths,[count,count,count]);
+  });
+  test(`${model} : appel outil et refus de réponse incomplète`,async()=>{
+    const input=data(model),tool={id:'a1',type:'function',function:{name:'list_files',arguments:'{}'}};let calls=0;
+    const env=envFor(async({endpoint,query})=>{
+      if(endpoint===count)return Response.json({object:'response.input_tokens',input_tokens:500});
+      calls++;if(calls===2)assert.match(JSON.stringify(query),/a1.*result-ok/);
+      return Response.json(openai?{status:calls===1?'completed':'incomplete',output:[{type:'function_call',call_id:'a1',...tool.function}]}:
+        {role:'assistant',stop_reason:calls===1?'tool_use':'max_tokens',content:[{type:'tool_use',id:'a1',name:'list_files',input:{}}]});
+    });
+    await nativeCatalog(env,async()=>page([row(model)]));
+    const first=await prepareStep(env,input,'write',signal);const answer=await requestStep(first.generate,signal);
+    assert.deepEqual(answer.tool_calls,[tool]);input.messages.push({role:'assistant',...answer},{role:'tool',tool_call_id:'a1',content:'result-ok'});
+    const second=await prepareStep(env,input,'write',signal);await assert.rejects(requestStep(second.generate,signal));assert.equal(calls,2);
   });
 }
-
-test('Les connecteurs BYOK utilisent uniquement le fournisseur configuré et la passerelle HWS',async()=>{
-  const env=envFor(()=>assert.fail());const called=[];
-  env.HWS_EXTERNAL_MODELS=['mistral/model','openrouter/vendor/model'];
-  env.AI.gateway=id=>({run:async({provider,endpoint,query})=>{
-    called.push([id,provider,endpoint,query.model]);
-    return Response.json({choices:[{finish_reason:'stop',message:{content:'OK'}}]});
-  }});
-  for(const ref of env.HWS_EXTERNAL_MODELS)assert.equal((await step(env,{...input,model:ref})).content,'OK');
-  await assert.rejects(step(env,{...input,model:'openrouter/other/model'}),{status:422});
-  assert.deepEqual(called,[[env.AI_GATEWAY_ID,'mistral','v1/chat/completions','model'],[env.AI_GATEWAY_ID,'openrouter','v1/chat/completions','vendor/model']]);
-});
-
-test('Workers AI : appel natif privé et conservation des identifiants des outils',async()=>{
-  let options,args,id;
-  const tool={id:'call-1',type:'function',function:{name:'list_files',arguments:'{}'}};
-  const env=envFor(async(name,body,opts)=>{
-    id=name;args=body;options=opts;
-    return Response.json({choices:[{message:{tool_calls:[tool],content:null,reasoning:'private'},finish_reason:'tool_calls'}]});
-  });
-  assert.deepEqual(await step(env),{tool_calls:[tool],content:null});
-  assert.equal(id,model);assert.deepEqual(args.tools,input.tools);assert.deepEqual(args.messages,input.messages);
-  assert.equal(options.returnRawResponse,true);assert.ok(options.signal instanceof AbortSignal);
-  assert.deepEqual(options.gateway,{id:env.AI_GATEWAY_ID,skipCache:true,collectLog:false,retries:{maxAttempts:1}});
-});
-
-test('Workers AI : quota et flux tronqué ne déclenchent ni réessai ni exécution partielle',async()=>{
-  let count=0;
-  const env=envFor(async()=>++count===1?new Response('quota',{status:402}):
-    new Response('data: {"choices":[{"delta":{"content":"incomplet"}}]}\n\n',{headers:{'Content-Type':'text/event-stream'}}));
-  await assert.rejects(step(env),{reason:'quota'});
-  await assert.rejects(step(env),{reason:'stream_interrupted'});
-  assert.equal(count,2);
-});

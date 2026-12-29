@@ -11,6 +11,14 @@ const routes={register:'sign-up/email',login:'sign-in/email',logout:'sign-out',v
 const reply=(status,body={})=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
 // Separate named service, never reachable through the public account proxy.
 export class SupportAccounts extends WorkerEntrypoint {
+  async resolveEditor(context,project){
+    const row=await this.env.ACCOUNTS.prepare(`SELECT s.userId,s.expiresAt,x.active,g.owner,g.role,g.project
+      FROM selections x JOIN session s ON x.session=s.id JOIN user u ON s.userId=u.id
+      LEFT JOIN grants g ON x.active=g.id AND g.member=s.userId WHERE x.context=? AND u.emailVerified=1`).bind(context).first();
+    if(!row||!(new Date(row.expiresAt).getTime()>Date.now()))return null;
+    if(!row.active)return row.userId;
+    return row.role==='editor'&&(!row.project||row.project===project)?row.owner:null;
+  }
   async list(cursor){
     if(!/^[a-zA-Z0-9_-]{0,128}$/.test(cursor))throw Error();
     return (await this.env.ACCOUNTS.prepare('SELECT id,email FROM user WHERE emailVerified=1 AND id>? ORDER BY id LIMIT 25').bind(cursor).all()).results;

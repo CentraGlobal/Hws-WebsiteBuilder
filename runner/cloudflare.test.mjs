@@ -473,6 +473,8 @@ test('Cloudflare local : Durable Object, alarme, D1, R2, compilation, restaurati
     assert.equal((await send('/sources','POST',{...edit,revision:5,text:broken})).status,202);
     const failed=await settle();
     assert.equal(failed.state,'failed');assert.equal(failed.build.phase,'failed');
+    assert.equal(failed.repairable,true);
+    assert.equal((await send('/repair','POST',{revision:5,expectedTurn:failed.turn,model:input.model,requestId:randomUUID()})).status,409);
     assert.equal(failed.build.revision,6);assert.equal(failed.selected,restored.selected);
 
     await worker.stop();worker=await start();
@@ -581,13 +583,28 @@ test('Cloudflare local : Durable Object, alarme, D1, R2, compilation, restaurati
   await t.test('Site bilingue : valider les menus sur les deux pages aux deux largeurs avant de livrer',async()=>{
     const space='3'.repeat(64);
     assert.equal((await send('','PUT',{...input,prompt:'Site bilingue avec menu'},space)).status,202);
+    const initial=await (await send('','GET',undefined,space)).json();
+    const follow={requestId:randomUUID(),expectedTurn:1,runId:initial.runId,prompt:'Supprime le menu',context:'editor',owner:false};
+    const changed=send('/changes?since='+initial.activityId,'GET',undefined,space);
+    assert.equal((await send('/defer','POST',follow,space)).status,202);
+    assert.equal((await send('/defer','POST',follow,space)).status,202);
+    assert.equal((await (await changed).json()).changed,true);
+    assert.equal((await send('/defer','POST',{...follow,requestId:randomUUID()},space)).status,409);
     const result=await settle(space);
-    assert.equal(result.state,'idle',JSON.stringify(result.steps.slice(-8)));
+    assert.equal(result.state,'paused',JSON.stringify(result.steps.slice(-8)));
+    assert.equal(result.followUp.stage,'confirm');assert.equal(result.followUp.context,undefined);
+    assert.match(result.followUp.reason,/menu/);assert.equal(result.turn,1);
     assert.equal(result.steps.filter(s=>s.tool==='browser_session'&&s.state==='completed').length,4);
     assert.equal(result.steps.filter(s=>s.tool==='review_project'&&s.state==='error').length,1);
     assert.deepEqual(result.progress,{total:2,verified:2});
     assert.equal(result.conversationSize,2);
     assert.match(await (await send(new URL(result.preview).pathname+'en/')).text(),/House/);
+    const approve={id:follow.requestId,revision:result.revision,action:'approve',context:'editor',owner:false};
+    assert.equal((await send('/follow','POST',{...approve,context:'other'},space)).status,409);
+    assert.equal((await send('/follow','POST',{...approve,revision:1},space)).status,409);
+    assert.equal((await send('/follow','POST',approve,space)).status,202);
+    const done=await settle(space);assert.equal(done.turn,2);assert.equal(done.conversationSize,4);assert.equal(done.followUp,undefined);
+    assert.equal((await send('/follow','POST',approve,space)).status,409);
   });
   await t.test('Seule la préparation interrompue peut repartir, une fois, sur la même mission',async()=>{
     for(const [i,incident] of ['préparation','répétition','envoi','révision','mission','espace'].entries()){

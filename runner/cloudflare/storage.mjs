@@ -29,7 +29,7 @@ export function projectStore(storage){
   function message(state,speaker,text){
     const id=crypto.randomUUID();
     sql('INSERT INTO messages(seq,id,speaker,text,at) VALUES(?,?,?,?,?)',++state.conversationSize,id,speaker,text,Date.now());
-    state.steps.push({type:'message',id,speaker,text:text.slice(0,20000)});
+    state.steps.push({type:'message',id,speaker,text:text.slice(0,20000),...(speaker==='agent'&&Number.isSafeInteger(state.creditsRemaining)?{creditsRemaining:state.creditsRemaining}:{})});
   }
   function conversation(before){
     const rows=sql('SELECT seq,id,speaker,text,at FROM messages WHERE seq<? ORDER BY seq DESC LIMIT 9',before).toArray();

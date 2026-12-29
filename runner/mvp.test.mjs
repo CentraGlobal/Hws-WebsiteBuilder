@@ -96,9 +96,24 @@ test('MVP local : premier prompt dans le Studio → génération → publication
   await verifyVisitor(browser,live.url,first,false);
   const updated=await publish(second,first);assert.equal(updated.url,live.url);
   await verifyVisitor(browser,updated.url,second,true);
-  await send('quota');const blocked=await settle(3);
+  const original=await get('/file?path=index.html');
+  assert.equal(original.revision,4);
+  await button('Fichiers').click();await button('index.html').click();
+  const editor=page.getByRole('textbox',{name:'Code de index.html'});
+  await editor.click();await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.insertText(original.text.replace('</html>','<script type="module" src="/missing.js"></script></html>'));
+  await button('Sauvegarder').click();
+  await button('Corriger l’erreur').waitFor({timeout:40000});
+  const failed=await get();assert.equal(failed.turn,2);assert.equal(failed.repairable,true);
+  assert.equal(failed.selected,second);assert.equal(failed.build.phase,'failed');
+  const repair=page.waitForResponse(r=>r.url()===api+'/repair');await button('Corriger l’erreur').click();
+  assert.equal((await repair).status(),202);
+  const fixed=await review(3,'Samedi 10 h – 17 h');assert.notEqual(fixed,second);
+  assert.equal((await get('/file?path=index.html')).text,original.text);
+  assert.equal((await get('/hosting')).current,second);
+  await send('quota');const blocked=await settle(4);
   // The simulated provider accepted prepare_work, then refused generation.
-  assert.equal(blocked.pauseReason,'quota');assert.equal(blocked.calls,1);assert.equal(blocked.selected,second);
+  assert.equal(blocked.pauseReason,'quota');assert.equal(blocked.calls,1);assert.equal(blocked.selected,fixed);
   await page.reload();assert.equal((await get('/hosting')).current,second);
   const reopened=await get();assert.equal(reopened.state,'paused');assert.equal(reopened.calls,blocked.calls);
   const decide=(action,rid,generation)=>page.request.post(api+'/hosting',{headers:{origin},data:{action,rid,generation}});

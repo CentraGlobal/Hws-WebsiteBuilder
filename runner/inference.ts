@@ -10,11 +10,13 @@ import { webChoice } from '../src/site/web-reference';
 import { stepResponse } from './chat-transport';
 import { captureSchema,visualMessage } from './visual-context';
 import {nativeCatalog,nativeStep,type NativeEnv} from './cloudflare/ai';
+import {identifier} from './cloudflare/catalog';
 
 type Env = GatewayEnv & WebEnv & NativeEnv & { LOCAL_INFERENCE_KEY?: string };
 const requestBody = z.strictObject({
   model: automationModelId,
   stream:z.boolean().default(true),
+  outputLimit:z.int().min(1).max(8192).optional(),
   messages: z.array(z.object({ role: z.enum(['user','system','assistant','tool']),content:z.string().nullable() }).passthrough()).min(1).max(180),
   captures:z.array(captureSchema).max(4).optional(),
   tools: z.array(z.object({ type: z.literal('function'), function: z.record(z.string(),z.unknown()) })).max(20),
@@ -25,7 +27,7 @@ async function models(env: Env) {
     const model = await callable(env,item.id,true);
     // This adapter streams neither Responses nor Messages and never translates their tool IDs.
     if (model.remote && model.remote.transport !== 'chat') return null;
-    if (!automationModelId.safeParse(model.upstream).success) return null;
+    if (!identifier.test(model.upstream)||!automationModelId.safeParse(model.upstream).success) return null;
     return { id:model.upstream, label:item.label, provider:item.provider || model.upstream.split('/')[0], vision:model.vision===true, alias:item.id,
       contextTokens:model.contextTokens??model.remote?.contextTokens,outputTokens:Math.min(model.buildTokenCap??8192,model.remote?.maxOutput??Infinity) };
   }));

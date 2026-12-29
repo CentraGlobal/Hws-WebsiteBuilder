@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/workers-types" />
 import { z } from 'zod';
-import {abortDecision,conversationCursor,conversationPage,retryCompilation,retryInference,sourceChange} from '../site/automation';
+import {abortDecision,conversationCursor,conversationPage,retryCompilation,retryInference,sourceChange,deferPrompt,followDecision,repairRequest} from '../site/automation';
 import {replicatedPage} from './conversations';
 import { automationFile, automationPrompt, automationReceipt, automationSnapshot, automationTree, permissionDecision, permissionIdPattern, runtimeCapabilities, workspacePath, type AutomationPrompt } from '../site/automation';
 import { HttpError, imageType, json, readBytes, readJson, tokenPattern } from './http';
@@ -112,7 +112,11 @@ export class AgentRuntime {
     } catch { throw new HttpError(502, 'Le runtime a renvoyé une réponse inexploitable.'); }
   }
 
-  capabilities() { return this.call('/v1/capabilities',runtimeCapabilities); }
+  async capabilities(){return this.publicCatalog('/v1/capabilities');}
+  private async publicCatalog(path:string){
+    const catalog=await this.call(path,runtimeCapabilities);
+    return {...catalog,models:catalog.models.map(({contextTokens:_,outputTokens:__,...m})=>m)};
+  }
   snapshot(id:string) { return this.call(`/v1/workspaces/${id}`,automationSnapshot); }
   syncRelease(id:string,rid:string,operation:string) {
     return this.call(`/v1/workspaces/${id}/sync-release`,z.strictObject({done:z.boolean()}),'POST',{rid,operation});
@@ -128,6 +132,10 @@ export class AgentRuntime {
 
   async workspace(request: Request, id: string, name: string, path: string) {
     const endpoint = `/v1/workspaces/${id}`;
+    if(request.method==='GET'&&path==='/automation/changes'){
+      const since=z.uuid().parse(new URL(request.url).searchParams.get('since'));
+      return json(await this.call(`${endpoint}/changes?since=${since}`,z.strictObject({changed:z.boolean()})));
+    }
     const url = new URL(request.url);
     if (request.method === 'GET' && path === '/automation') {
       const snapshot = await this.call(endpoint, automationSnapshot);
@@ -135,7 +143,7 @@ export class AgentRuntime {
       const local=this.env.DEMO_MODE==='1'&&this.env.HWS_RUNTIME!=='authenticated';
       return json({ ...snapshot, name, preview:browserPreview(preview,request.headers.get('User-Agent')??'',local&&!!snapshot.selected) });
     }
-    if (request.method === 'GET' && path === '/automation/capabilities') return json(await this.call(`${endpoint}/capabilities`,runtimeCapabilities));
+    if (request.method === 'GET' && path === '/automation/capabilities') return json(await this.publicCatalog(`${endpoint}/capabilities`));
     if(request.method==='GET'&&path==='/automation/conversation') {
       const before=url.searchParams.has('before')?conversationCursor.parse(url.searchParams.get('before')):Number.MAX_SAFE_INTEGER;
       try {
@@ -196,6 +204,15 @@ export class AgentRuntime {
     if(request.method==='POST'&&path==='/automation/retry') {
       const input=retryInference.parse(await readJson(request,512));
       return json(await this.call(`${endpoint}/retry`,automationReceipt,'POST',input),202);
+    }
+    if(request.method==='POST'&&path==='/automation/repair')return json(await this.call(`${endpoint}/repair`,automationReceipt,'POST',repairRequest.parse(await readJson(request,2048))),202);
+    if(request.method==='POST'&&(path==='/automation/defer'||path==='/automation/follow')){
+      const owner=request.headers.get('X-HWS-Trusted-Role')==='owner';
+      const context=request.headers.get('X-HWS-Trusted-Context');
+      if(!context||!['owner','editor'].includes(request.headers.get('X-HWS-Trusted-Role')??''))throw new HttpError(403,'Collaboration non autorisée.');
+      const op=path.split('/').at(-1);
+      const data=(op==='defer'?deferPrompt:followDecision).parse(await readJson(request,96000));
+      return json(await this.call(`${endpoint}/${op}`,automationReceipt,'POST',{...data,context,owner}),202);
     }
     if (request.method === 'POST' && path === '/automation/prompts') {
       const input = automationPrompt.parse(await readJson(request, 96_000));

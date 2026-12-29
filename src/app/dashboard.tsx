@@ -132,7 +132,7 @@ export default function Dashboard({profile}:{profile?:Profile}) {
     .sort((a, b) => sort === 'name' ? projectName(a).localeCompare(projectName(b), 'fr') : projectDate(b).localeCompare(projectDate(a)));
   const titles = { projects: 'Sites web', published: 'Publications', archived: 'Archives', offer: 'Offre et crédits' };
   const limited = commerce && commerce.status !== 'development' && (!commerce.canEdit || commerce.projects >= commerce.limit);
-  const canCreate = !!projects && !limited && profile?.role!=='viewer'&&!profile?.projectId;
+  const canCreate = !!projects && !limited && (!profile||profile.role==='owner'&&!projects.length) && !profile?.projectId;
   const hasBuildModel = catalog?.models.some(item => item.available && item.build !== false);
   const commands = [
     ...(canCreate ? [{ id: 'create', label: 'Créer un site', detail: 'Nouveau projet', run: () => openCreate() }] : []),
@@ -200,7 +200,7 @@ export default function Dashboard({profile}:{profile?:Profile}) {
         {catalogOnly&&<p role="status" className="generation-model-note">Cloudflare · {catalog?.models.length} modèles détectés. La génération est désactivée en préproduction.</p>}
         {!catalogOnly&&automation?.mode==='automation'&&automation.capabilities?.generationMode==='provider'&&<p className="small muted">{automation.capabilities.models.find(m=>m.id===model)?.localTest
           ? 'Essai local gratuit · Texte et code, sans analyse des images.'
-          : <>{automation.capabilities.models.find(m=>m.id===model)?.vision?'Des captures de votre site et de vos références peuvent être envoyées à l’IA. ':''}{automation.capabilities.metered?'Chaque étape réserve des crédits. Le solde est régularisé selon les jetons consommés.':'Aucun plafond HWS. L’utilisation de l’IA peut être facturée selon les tarifs du fournisseur.'}</>}</p>}
+          : <>{automation.capabilities.models.find(m=>m.id===model)?.vision?'Des captures de votre site et de vos références peuvent être envoyées à l’IA. ':''}{automation.capabilities.metered?'Cette demande utilise vos crédits IA.':'L’utilisation de l’IA peut être facturée selon les tarifs du fournisseur.'}</>}</p>}
         {actionError && <p className="inline-error" role="alert">{actionError}</p>}
         <button className="button primary" type="submit" disabled={catalogOnly || busy || !model || !!webIssue || prompt.trim().length < minimum}>{busy ? 'Ouverture…' : legacy ? 'Démarrer la génération' : simple?'Créer mon site':'Démarrer l’agent'}<ArrowRight size={16}/></button>
       </form>

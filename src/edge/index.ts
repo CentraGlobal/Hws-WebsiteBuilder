@@ -16,7 +16,7 @@ import {accountRoute,authorizedRequest,identityService,stagingSession} from './a
 import { addTopup, commerceMode, debit, developmentProjectLimit, getSubscription, revokeTopup, settle, status, updateSubscription, wallet, type SubscriptionState } from './commerce';
 import { signedEvent, stripeAction, stripeConfig, StripeClient, type StripeEnv } from './stripe';
 import { chargeIds, type Charge, type CommerceSummary } from '../site/commerce';
-import {chargeRequest,finishRequest,hold,complete,budget,parsePolicy} from './metering';
+import {chargeRequest,finishRequest,hold,complete,parsePolicy} from './metering';
 import {eventSchema,intervene,overview,recordEvent,suspended,workspace as workspaceKey,type OpsEnv} from './operations';
 import {acceptsHost,manageDomain,mappedHost} from './domains';
 import type {Domain} from '../site/domains';
@@ -425,7 +425,11 @@ export class ProjectDirectory extends DurableObject<Env> {
   }
   finishStep(value:unknown){
     const request=finishRequest.parse(value);
-    return this.ctx.storage.transactionSync(()=>complete(this.ctx.storage.kv,request,Date.now()));
+    return this.ctx.storage.transactionSync(()=>{
+      const kv=this.ctx.storage.kv,now=Date.now();
+      const ok=complete(kv,request,now);
+      return {ok,credits:wallet(kv,now).credits};
+    });
   }
   reserve(id: string, model: string, cost: number) {
     try {
@@ -470,10 +474,9 @@ export class ProjectDirectory extends DurableObject<Env> {
     const canManage = role === 'owner' && !!workspace;
     const customer = getSubscription(kv)?.customer;
     if (url.pathname === '/api/commerce' && request.method === 'GET') {
-      const { packs, credits, usage } = wallet(kv, now);
+      const { credits } = wallet(kv, now);
       const enabled = !!config && canManage && !suspended(kv) ? chargeIds.filter(id => id === 'credits' ? access.status === 'active' && !!customer : access.status !== 'active' && access.status !== 'past_due') : [];
-      const policy=parsePolicy(this.env.HWS_METER_POLICY);
-      return json({ ...access,...(suspended(kv)?{suspended:true,canPublish:false,canEdit:false}:{}), budget:policy?budget(kv,policy,now):undefined,credits: commerceMode(this.env) ? credits : null, packs, usage, enabled, canManage, hasPortal: !!config && canManage && !!customer,
+      return json({ ...access,...(suspended(kv)?{suspended:true,canPublish:false,canEdit:false}:{}),credits: commerceMode(this.env) ? credits : null, enabled, canManage, hasPortal: !!config && canManage && !!customer,
         projects: kv.get<DirectoryEntry[]>('projects')?.length ?? 0 } satisfies CommerceSummary);
     }
     if (!canManage && workspace) throw new HttpError(403, 'Seul le propriétaire peut gérer la facturation.');
@@ -775,6 +778,7 @@ async function handleEditor(request: Request, url: URL, env: Env, local: boolean
     sanitized.headers.delete('X-HWS-Trusted-Project');
     sanitized.headers.delete('X-HWS-Trusted-Workspace');
     sanitized.headers.delete('X-HWS-Trusted-Role');
+    sanitized.headers.delete('X-HWS-Trusted-Context');
     return stub.fetch(sanitized);
   }
   // Assign a token distinct from the public site ID; only the cookie can resume this workspace.
@@ -807,6 +811,12 @@ export class DemoDelivery extends WorkerEntrypoint<Env> {
   }
 }
 export class AgentAccess extends WorkerEntrypoint<Env> {
+  async mayContinue(value:unknown){
+    const {scope,project,context}=accessRequest.extend({context:z.string().regex(/^[\w-]{1,128}$/)}).parse(value);
+    if(!this.env.HWS_SUPPORT)return false;
+    const workspace=await this.env.HWS_SUPPORT.resolveEditor(context,project);
+    return !!workspace&&this.env.PROJECT_DIRECTORIES.idFromName(`hws:${workspace}`).toString()===scope&&await agentAccess(this.env,{scope,project});
+  }
   report(value:unknown){
     const {scope,...event}=eventSchema.extend({scope:accessRequest.shape.scope}).parse(value);
     return this.env.PROJECT_DIRECTORIES.get(this.env.PROJECT_DIRECTORIES.idFromString(scope)).report(event);

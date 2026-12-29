@@ -3,20 +3,7 @@
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {z} from 'zod';
-import ts from 'typescript';
-
-// Derive supported output formats from the installed binding, not a hand-maintained list of model names.
-function chatSchemas(declarations){
-  const file=ts.createSourceFile('workers.d.ts',declarations,ts.ScriptTarget.Latest);
-  const chat=new Set(file.statements.filter(ts.isClassDeclaration).filter(node=>node.members.some(member=>
-    member.name?.getText(file)==='postProcessedOutputs'&&member.type?.getText(file)==='ChatCompletionsOutput')).map(node=>node.name.text));
-  const ai=file.statements.find(node=>ts.isInterfaceDeclaration(node)&&node.name.text==='AiModels');
-  const names=ai?.members.filter(member=>chat.has(member.type?.getText(file))).map(member=>member.name.text);
-  if(!names?.length)throw Error('Schémas Workers AI indisponibles.');
-  return names;
-}
-const chatModels=chatSchemas(await readFile(new URL('../node_modules/@cloudflare/workers-types/index.d.ts',import.meta.url),'utf8'));
-const externalModels=z.array(z.string().max(220).regex(/^(?!dynamic\/|workers-ai\/)[a-z0-9][a-z0-9_.-]*\/[a-z0-9][a-z0-9_.:+-]*(?:\/[a-z0-9][a-z0-9_.:+-]*)?$/i)).max(100);
+const externalModels=z.array(z.string().regex(/^(openai|anthropic)\/[a-z0-9][a-z0-9_.:+-]{0,199}$/)).max(100);
 
 const lock=JSON.parse(await readFile(new URL('../runner/sandbox/package-lock.json',import.meta.url),'utf8'));
 const packages=Object.fromEntries(Object.keys(lock.packages[''].dependencies).map(name=>[name,lock.packages[`node_modules/${name}`].version]));
@@ -62,7 +49,7 @@ const agent={...base,name:'hws-site-builder-agent-staging',main:'../runner/cloud
   ai:{binding:'AI'},
   browser:{binding:'REFERENCE_BROWSER'},
   vars:{PREVIEW_ORIGIN:config.vars.HWS_AGENT_PREVIEW_ORIGINS,KIT_PACKAGES:packages,AI_MODE:inference?'workers-ai':'workers-ai-catalog',
-    HWS_CHAT_SCHEMAS:chatModels,HWS_EXTERNAL_MODELS:externalModels.parse(JSON.parse(settings.HWS_EXTERNAL_MODELS??'[]')),
+    HWS_EXTERNAL_MODELS:externalModels.parse(JSON.parse(settings.HWS_EXTERNAL_MODELS??'[]')),
     ...(settings.HWS_PROFILE_VERSION?{HWS_PROFILE_VERSION:z.string().regex(/^[a-f0-9]{64}$/).parse(settings.HWS_PROFILE_VERSION)}:{})},
   services:[{binding:'STUDIO_ACCESS',service:name,entrypoint:'AgentAccess'},
     ...(flag.parse(settings.HWS_STAGING_BACKUPS)==='1'?[{binding:'BACKUP_WRITER',service:'hws-site-builder-vault-staging',entrypoint:'BackupWriter'}]:[])],

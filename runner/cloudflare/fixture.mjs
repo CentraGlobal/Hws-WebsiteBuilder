@@ -81,6 +81,11 @@ export class TestProject extends CloudProject {
     return s.scope!=='c'.repeat(64)&&!(s.scope==='d'.repeat(64)&&s.state==='running');
   }
   async infer({model:selected,messages,tools,captures},signal){
+    if(tools[0]?.function.name==='compare_requests'){
+      const data=JSON.parse(messages[1].content);
+      if(!data.previous||data.revision!==3||!data.files.some(([p,v])=>p==='index.html'&&v.includes('Maison')))throw Error('État incohérent');
+      return {tool_calls:[call('compare_requests',{compatible:data.proposed==='File courte',reason:'Le menu demandé précédemment serait supprimé.'})]};
+    }
     const currentPrompt=messages.findLast(m=>m.role==='user')?.content;
     if(currentPrompt==='File indisponible'){
       if(messages.at(-1).role==='user')return {tool_calls:[call('list_files',{})]};
@@ -90,14 +95,22 @@ export class TestProject extends CloudProject {
       await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));
       return {content:'Résultat annulé'};
     }
-    if(currentPrompt==='File courte')return {content:'Étape unique'};
+    if(['File courte','Supprime le menu'].includes(currentPrompt)){
+      if(tools[0]?.function.name==='prepare_work')return {tool_calls:[call('prepare_work',{intent:'advice',requirements:['Test'],routes:[],languages:[],compareReference:false})]};
+      return {content:'Étape unique'};
+    }
     if(currentPrompt?.startsWith('Incident : '))return {content:'Analyse terminée.'};
-    if(currentPrompt==='Site bilingue avec menu'||this.env.TEST_MVP==='1'&&currentPrompt.includes('Atelier Sillage')){
+    const repair=this.env.TEST_MVP==='1'&&currentPrompt?.startsWith('Corrige uniquement l’erreur de compilation');
+    if(repair||currentPrompt==='Site bilingue avec menu'||this.env.TEST_MVP==='1'&&currentPrompt.includes('Atelier Sillage')){
       const pilot=this.env.TEST_MVP==='1';
       const updated=pilot&&currentPrompt.includes('17 h');
       const requirements=['Menu','Langues'];
       if(tools[0]?.function.name==='prepare_work')return {tool_calls:[call('prepare_work',{intent:'change',requirements,routes:['/','/en/'],languages:['fr','en'],compareReference:false})]};
       const results=messages.filter(m=>m.role==='tool').map(m=>JSON.parse(m.content));
+      if(repair&&!results.length){
+        if(!messages[0].content.includes('Manual build failure')||!messages[0].content.includes('index.html'))throw Error('Missing diagnostics');
+        return {tool_calls:[call('apply_changes',{revision:5,changes:[{op:'edit',path:'index.html',find:'<script type="module" src="/missing.js"></script>',replace:''}]}),call('build_project',{directory:'dist'})]};
+      }
       const menu=`<style>a{display:inline-flex;align-items:center;padding:0 12px;min-height:48px}</style><button style="height:48px" id="open" onclick="document.querySelector('nav').hidden=false">Menu</button>`;
       if(updated&&!results.length)return {tool_calls:[call('apply_changes',{revision:3,changes:[
         {op:'edit',path:'index.html',find:'16 h',replace:'17 h'},
@@ -107,7 +120,7 @@ export class TestProject extends CloudProject {
         write('index.html',`<html lang="fr"><title>Maison</title><h1>${pilot?'Atelier Sillage':'Maison'}</h1>${pilot?'<p>Samedi 10 h – 16 h</p>':''}${menu}<nav hidden>Visiter</nav><a href="/en/">English</a></html>`),
         write('public/en/index.html',samplePage(`<html lang="en"><title>House</title><h1>${pilot?'Atelier Sillage':'House'}</h1>${pilot?'<p>Saturday 10 am – 4 pm</p>':''}${menu}<nav hidden>Visit</nav><a href="/">Français</a></html>`,true)),
         call('build_project',{directory:'dist'})]};
-      const built=updated?2:4;
+      const built=updated||repair?2:4;
       const review=()=>call('review_project',{revision:results[built-1].revision,checks:requirements.map(requirement=>({requirement,status:'verified',evidence:'Menu disponible dans les deux langues'}))});
       if(results.length===built)return {tool_calls:[review()]};
       if(results.length===built+1){

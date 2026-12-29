@@ -6,6 +6,9 @@ const prompt = z.string().max(24_000).refine(value => !!value.trim(), 'Écrivez 
 export const agentIds=['build','plan','hws-web-architect'] as const;
 export type AgentId=typeof agentIds[number];
 export const automationPrompt = z.strictObject({ requestId: z.uuid(), model: automationModelId, prompt, agent:z.enum(agentIds).optional(),expectedTurn:z.int().nonnegative().optional() });
+export const deferPrompt=z.strictObject({requestId:z.uuid(),runId:z.uuid(),expectedTurn:z.int().nonnegative(),prompt});
+export const followDecision=z.strictObject({id:z.uuid(),revision:z.int().nonnegative(),action:z.enum(['approve','discard'])});
+export const repairRequest=z.strictObject({requestId:z.uuid(),revision:z.int().nonnegative(),expectedTurn:z.int().nonnegative(),model:automationModelId});
 export const automationProject = automationPrompt.extend({ kind: z.literal('automation'), name: z.string().trim().min(1).max(48) });
 export type AutomationProjectInput = z.infer<typeof automationProject>;
 export type AutomationPrompt = z.infer<typeof automationPrompt>;
@@ -21,6 +24,7 @@ export const runtimeCapabilities = z.object({
     toolSupport:z.enum(['declared','unverified']).optional(),
   })).max(2100),
   metered:z.boolean().optional(),
+  collaboration:z.boolean().optional(),
   tools: z.array(z.object({ id: text(130), state: z.enum(['declared', 'connected', 'unavailable']) })).max(100),
 });
 export type RuntimeCapabilities = z.infer<typeof runtimeCapabilities>;
@@ -57,7 +61,7 @@ export type ConversationPage=z.infer<typeof conversationPage>;
 export const conversationCursor=z.string().regex(/^[1-9]\d{0,15}$/).transform(Number).pipe(z.int().positive());
 export type PermissionDecision = z.infer<typeof permissionDecision>['decision'];
 const step = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('message'), id: text(140), speaker: z.enum(['user','agent']), text: text(20_000) }),
+  z.object({ type: z.literal('message'), id: text(140), speaker: z.enum(['user','agent']), text: text(20_000),creditsRemaining:z.int().nonnegative().optional() }),
   z.object({ type: z.literal('tool'), id: text(140), tool: text(130), state: z.enum(['pending','running','completed','error']), title: text(240).optional() }),
 ]);
 export const artifactVersion=z.object({rid:z.uuid(),revision:z.number().int().nonnegative(),bytes:z.number().int().positive().max(12_000_000),files:z.number().int().positive().max(600),
@@ -79,12 +83,16 @@ export const automationSnapshot = z.object({
   progress:z.object({total:z.int().min(1).max(40),verified:z.int().min(0).max(40)}).optional(),
   retryAt:z.int().positive().optional(),
   waitingSince:z.int().positive().optional(),
+  followUp:z.object({id:z.uuid(),prompt,stage:z.enum(['waiting','comparing','confirm']),reason:z.string().max(400).optional()}).optional(),
+  repairable:z.boolean().optional(),
+  activityId:z.uuid().optional(),
+  canDefer:z.boolean().optional(),
   backup:z.object({status:z.enum(['stored','pending','delayed']),at:z.int().positive().optional(),revision:z.int().nonnegative().optional()}).optional(),
   repository:z.enum(['blocked','synced','pending','retrying']).optional(),
   calls:z.number().int().nonnegative().optional(),
   inference:z.object({seconds:z.int().nonnegative(),receiving:z.boolean()}).optional(),
   // Older drafts can carry a retired provider's reason. Keep their paused state readable.
-  pauseReason:z.enum(['credits','limit','billing','reconcile','access','stalled','quota','provider','capacity','review','missing_input','timeout','first_response_timeout','stream_idle','upstream_timeout','runner_timeout','stream_interrupted','runner_interrupted','catalog_timeout']).optional().catch(undefined),
+  pauseReason:z.enum(['count_unavailable','credits','limit','billing','reconcile','access','stalled','quota','provider','capacity','review','missing_input','timeout','first_response_timeout','stream_idle','upstream_timeout','runner_timeout','stream_interrupted','runner_interrupted','catalog_timeout']).optional().catch(undefined),
   agent:z.enum(agentIds).optional(),
   revision:z.number().int().nonnegative().optional(), selected:z.uuid().optional(),versions:z.array(artifactVersion).max(6).optional(),
   build:z.object({phase:z.enum(['building','checking','ready','failed']),detail:text(240),revision:z.number()}).optional(),
@@ -100,6 +108,7 @@ export type AutomationSnapshot = z.infer<typeof automationSnapshot>;
 // A later quota refusal is independent of a completed review. Never infer a
 // successful review from a screenshot, a ready build or a matching title.
 export function publicationIssue(s:AutomationSnapshot,rid:string,requireReview:boolean){
+  if(s.followUp)return 'Traitez la demande en attente avant de publier.';
   const version=s.versions?.find(v=>v.rid===rid);
   if(!version||s.selected!==rid||s.revision!==version.revision)return 'Les fichiers ont changé ou aucun aperçu à jour n’est disponible.';
   const quota=s.state==='paused'&&s.pauseReason==='quota'&&s.calls===0&&s.verifiedRelease===rid;

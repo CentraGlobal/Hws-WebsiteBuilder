@@ -2,7 +2,7 @@ import {z} from 'zod';
 import {visualMessage,type Capture} from '../visual-context.ts';
 import type {Model} from './catalog.ts';
 
-export type Step={model:string;messages:unknown[];tools:unknown[];stream:boolean;captures?:Capture[]};
+export type Step={model:string;messages:unknown[];tools:unknown[];stream:boolean;captures?:Capture[];outputLimit?:number};
 const name=z.string().min(1).max(80);
 const id=z.string().min(1).max(160);
 const tool=z.object({type:z.literal('function'),function:z.object({name,description:z.string(),parameters:z.record(z.string(),z.unknown())})});
@@ -16,10 +16,6 @@ const history=z.array(z.discriminatedUnion('role',[
 // Keep tool IDs round-trip safe. Only HWS functions are offered, never hosted tools.
 export function gatewayInput(model:Model,input:Step):Record<string,unknown>{
   const visual=input.captures?.length?visualMessage(input.captures):undefined;
-  if(model.transport==='chat'||model.transport==='byok'){
-    const cap=model.provider==='openai'?'max_completion_tokens':'max_tokens';
-    return {messages:visual?[...input.messages,visual]:input.messages,tools:input.tools,stream:input.stream,[cap]:model.outputTokens};
-  }
   const tools=input.tools.map(t=>tool.parse(t).function);
   const messages=history.parse(input.messages);
   const system=messages.filter(m=>m.role==='system').map(m=>m.content).join('\n');
@@ -67,7 +63,7 @@ const output=z.discriminatedUnion('type',[
 // Non-chat protocols are consumed as bounded, complete JSON. Reject partial actions before
 // handing anything to the shared Chat Completions validator and tool loop.
 export async function gatewayOutput(model:Model,response:Response){
-  if(!response.ok||model.transport==='chat'||model.transport==='byok')return response;
+  if(!response.ok)return response;
   const reader=response.body?.getReader();
   if(!reader)throw Error('Missing completion');
   const decoder=new TextDecoder('utf8',{fatal:true});
@@ -98,5 +94,10 @@ export async function gatewayOutput(model:Model,response:Response){
   if(new Set(calls.map(c=>c.id)).size!==calls.length)throw Error('Duplicate tool call');
   for(const c of calls)JSON.parse(c.function.arguments);
   const message={content:texts.join('\n')||null,...(calls.length?{tool_calls:calls}:{})};
-  return Response.json({choices:[{message,finish_reason:calls.length?'tool_calls':'stop'}],usage:raw.usage});
+  const usage=raw.usage;
+  if(usage&&model.provider==='anthropic'){
+    const n=z.int().nonnegative();
+    usage.input_tokens=n.parse(usage.input_tokens)+n.parse(usage.cache_creation_input_tokens??0)+n.parse(usage.cache_read_input_tokens??0);
+  }
+  return Response.json({choices:[{message,finish_reason:calls.length?'tool_calls':'stop'}],usage});
 }

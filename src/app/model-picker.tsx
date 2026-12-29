@@ -63,8 +63,7 @@ function CatalogDialog({ catalog, selected, build, close, choose }: { catalog:Ca
       {results.length ? <ul className="model-catalog-list" key={`${current}:${term}:${provider}:${selectable}`} aria-label="Modèles du catalogue">{results.slice(start, start + pageSize).map(model => {
         const enabled = usable(model, build);
         const caps = [model.toolSupport==='declared'?'Outils déclarés':model.toolSupport==='unverified'?'Outils à vérifier':'',
-          model.vision ? 'Images en entrée' : '', model.pdf ? 'PDF en entrée' : '', model.reasoningEfforts?.length ? 'Variantes' : '',
-          model.contextTokens?`Contexte : ${model.contextTokens.toLocaleString('fr-FR')} tokens`:''].filter(Boolean);
+          model.vision ? 'Images en entrée' : '', model.pdf ? 'PDF en entrée' : '', model.reasoningEfforts?.length ? 'Variantes' : ''].filter(Boolean);
         return <li key={model.id} className="model-catalog-row" data-selected={selected === model.id}>
           <button type="button" aria-label={model.label} aria-pressed={selected === model.id} disabled={!enabled} onClick={() => choose(model.id)}>
             <span className="model-catalog-copy"><strong>{model.label}</strong><code>{model.modelRef ?? model.id}</code>
